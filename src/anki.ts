@@ -4,6 +4,7 @@ export class AnkiError extends Error {
   constructor(
     message: string,
     readonly action: string,
+    readonly deliveryUnknown = false,
   ) {
     super(message);
   }
@@ -20,6 +21,7 @@ export class AnkiClient {
     action: string,
     params: Record<string, unknown> = {},
   ): Promise<T> {
+    let timer: number | undefined;
     try {
       const request = requestUrl({
         url: this.endpoint,
@@ -28,21 +30,21 @@ export class AnkiClient {
         body: JSON.stringify({ action, version: 6, params }),
         throw: false,
       });
-      const timeout = new Promise<never>((_, reject) =>
-        window.setTimeout(
+      const timeout = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
           () =>
             reject(
-              new AnkiError(`Timed out after ${this.timeoutMs}ms`, action),
+              new AnkiError(`Timed out after ${this.timeoutMs}ms`, action, true),
             ),
           this.timeoutMs,
-        ),
-      );
+        );
+      });
       const response = await Promise.race([request, timeout]);
       if (response.status < 200 || response.status >= 300)
-        throw new AnkiError(`HTTP ${response.status}`, action);
+        throw new AnkiError(`HTTP ${response.status}`, action, true);
       const body = response.json as InvokeResponse<T>;
-      if (!("result" in body) || !("error" in body))
-        throw new AnkiError("Malformed AnkiConnect response", action);
+      if (!body || typeof body !== "object" || !("result" in body) || !("error" in body))
+        throw new AnkiError("Malformed AnkiConnect response", action, true);
       if (body.error) throw new AnkiError(body.error, action);
       return body.result;
     } catch (error) {
@@ -50,7 +52,10 @@ export class AnkiClient {
       throw new AnkiError(
         error instanceof Error ? error.message : String(error),
         action,
+        true,
       );
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
     }
   }
 

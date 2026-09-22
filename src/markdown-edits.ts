@@ -1,0 +1,121 @@
+import type { CardSnapshot, ParsedCard } from "./domain";
+
+/** Marker presence is checked independently of card parsing before deletion. */
+export function findForgeMarkers(source: string): Set<string> {
+  return new Set(
+    [...source.matchAll(/^[ \t]*\^af-([a-zA-Z0-9_-]+)[ \t]*\r?$/gm)]
+      .map((match) => match[1]!),
+  );
+}
+
+export function insertMarkers(
+  source: string,
+  cards: ParsedCard[],
+  makeKey: () => string,
+): { source: string; keys: string[] } {
+  const missing = cards
+    .filter((c) => !c.key)
+    .map((card) => ({ card, key: makeKey() }));
+  const keys = missing.map((item) => item.key);
+  for (const { card, key } of missing.sort(
+    (a, b) => b.card.markerOffset - a.card.markerOffset,
+  )) {
+    const prefix =
+      card.markerOffset > 0 && source[card.markerOffset - 1] !== "\n"
+        ? "\n"
+        : "";
+    source =
+      source.slice(0, card.markerOffset) +
+      `${prefix}^af-${key}\n` +
+      source.slice(card.markerOffset);
+  }
+  return { source, keys };
+}
+
+export function duplicateCardKeys(cards: ParsedCard[]): string[] {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const card of cards)
+    if (card.key && seen.has(card.key)) duplicates.add(card.key);
+    else if (card.key) seen.add(card.key);
+  return [...duplicates];
+}
+
+export function serializeSnapshot(
+  value: CardSnapshot,
+  card?: ParsedCard,
+): string {
+  const tags = value.tags.length
+    ? ` ${value.tags.map((tag) => `#${tag.replaceAll("::", "/")}`).join(" ")}`
+    : "";
+  if (value.kind === "cloze")
+    return value.front.replace(/\{\{c(\d+)::(.+?)\}\}/g, "{$1:$2}") + tags;
+  if (card?.sourceStyle === "tagged") {
+    const tag =
+      card.sourceTag ??
+      `#card${value.kind === "reversed" ? "-reverse" : value.kind === "spaced" ? "-spaced" : ""}`;
+    return `${value.front} ${tag}${tags}${value.kind === "spaced" || !value.back ? "" : `\n${value.back}`}`;
+  }
+  if (card?.sourceStyle === "inline" && value.back.includes("\n")) {
+    const tag = `${card.sourceTag ?? "#card"}${value.kind === "reversed" ? "-reverse" : ""}`;
+    return `${value.front} ${tag}${tags}\n${value.back}`;
+  }
+  if (value.kind === "spaced") return `${value.front} #card-spaced${tags}`;
+  return `${value.front}${value.kind === "reversed" ? ":::" : "::"}${value.back}${tags}`;
+}
+
+export function applyRemoteCards(
+  source: string,
+  changes: { card: ParsedCard; value: CardSnapshot }[],
+  strikes: ParsedCard[] = [],
+  inheritedTags: string[] = [],
+): string {
+  const inherited = new Set(inheritedTags);
+  const edits = changes.map(({ card, value }) => ({
+    card,
+    replacement:
+      serializeSnapshot(
+        { ...value, tags: value.tags.filter((tag) => !inherited.has(tag)) },
+        card,
+      ) +
+      (source.slice(card.range.start, card.range.end).endsWith("\n")
+        ? "\n"
+        : ""),
+  }));
+  for (const card of strikes) {
+    const original = source.slice(card.range.start, card.range.end);
+    const replacement = original
+      .split(/(?<=\n)/)
+      .map((part) => {
+        const newline = part.endsWith("\n") ? "\n" : "";
+        const text = part.replace(/\r?\n$/, "");
+        return text.trim() ? `~~${text}~~${newline}` : part;
+      })
+      .join("");
+    edits.push({ card, replacement });
+  }
+  for (const { card, replacement } of edits.sort(
+    (a, b) => b.card.range.start - a.card.range.start,
+  ))
+    source =
+      source.slice(0, card.range.start) +
+      replacement +
+      source.slice(card.range.end);
+  return source;
+}
+
+export function removeForgeMarkers(source: string, keys: string[]): string {
+  for (const key of keys) {
+    const escaped = key.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
+    source = source.replace(
+      new RegExp(`^\\s*\\^af-${escaped}\\s*\\r?\\n?`, "m"),
+      "",
+    );
+  }
+  return source;
+}
+
+/** Repairs block IDs produced by the early no-final-newline bug. */
+export function separateInlineForgeMarkers(source: string): string {
+  return source.replace(/([^\n])\^(af-[a-zA-Z0-9_-]+)\s*$/gm, "$1\n^$2");
+}

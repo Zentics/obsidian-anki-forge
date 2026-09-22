@@ -2,7 +2,8 @@ import { Notice, Plugin, TFile } from "obsidian";
 import { AnkiClient } from "./anki";
 import type { PluginState } from "./domain";
 import {
-  duplicateCardKeys,
+  assertValidDocument,
+  findForgeMarkers,
   insertMarkers,
   type ParserOptions,
   parseMarkdown,
@@ -16,7 +17,7 @@ import { pullFromAnki } from "./pull";
 import { ReportModal } from "./report-modal";
 import { approveSync } from "./sync-preview-modal";
 import { snapshot } from "./render";
-import { createState, loadState } from "./state";
+import { commitPullResult, commitSyncResult, createState, loadState } from "./state";
 
 interface Data {
   settings: Settings;
@@ -143,8 +144,8 @@ export default class AnkiForgePlugin extends Plugin {
   private managedTags(): string[] {
     return this.settings.defaultTag ? [this.settings.defaultTag] : [];
   }
-  private pullChanges(client: AnkiClient, file: TFile) {
-    return pullFromAnki(
+  private async pullChanges(client: AnkiClient, file: TFile) {
+    const result = await pullFromAnki(
       this.app,
       client,
       file,
@@ -152,6 +153,8 @@ export default class AnkiForgePlugin extends Plugin {
       this.parserOptions(),
       this.managedTags(),
     );
+    commitPullResult(this.state, result);
+    return result;
   }
   private hasAnkiDeck(file: TFile): boolean {
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
@@ -178,21 +181,15 @@ export default class AnkiForgePlugin extends Plugin {
       let source = await this.app.vault.read(file);
       const repaired = separateInlineForgeMarkers(source);
       if (repaired !== source) {
+        await this.app.vault.process(file, (current) => {
+          if (current !== source)
+            throw new Error("The note changed during sync. Retry the sync.");
+          return repaired;
+        });
         source = repaired;
-        await this.app.vault.process(file, () => source);
       }
       let parsed = parseMarkdown(source, this.parserOptions());
-      if (parsed.diagnostics.length)
-        throw new Error(
-          parsed.diagnostics
-            .map((item) => `Line ${item.line}: ${item.message}`)
-            .join("; "),
-        );
-      const duplicateKeys = duplicateCardKeys(parsed.cards);
-      if (duplicateKeys.length)
-        throw new Error(
-          `Duplicate Forge key${duplicateKeys.length === 1 ? "" : "s"}: ${duplicateKeys.join(", ")}. Give each card its own ^af-… line.`,
-        );
+      assertValidDocument(parsed);
       const reconcileWarnings = await this.reconcileKeys(
         client,
         parsed.cards,
@@ -203,6 +200,7 @@ export default class AnkiForgePlugin extends Plugin {
       await this.pullChanges(client, file);
       source = await this.app.vault.read(file);
       parsed = parseMarkdown(source, this.parserOptions());
+      assertValidDocument(parsed);
       const existingKeys = new Set(
         parsed.cards.map((card) => card.key).filter(Boolean),
       );
@@ -211,10 +209,20 @@ export default class AnkiForgePlugin extends Plugin {
       );
       provisionalKeys = marked.keys;
       if (marked.source !== source) {
-        await this.app.vault.process(file, () => marked.source);
+        await this.app.vault.process(file, (current) => {
+          if (current !== source)
+            throw new Error("The note changed during sync. Retry the sync.");
+          return marked.source;
+        });
         source = marked.source;
         parsed = parseMarkdown(source, this.parserOptions());
+        assertValidDocument(parsed);
       }
+      const sourceSnapshots = new Map(
+        parsed.cards.flatMap((card) =>
+          card.key ? [[card.key, snapshot(card)] as const] : [],
+        ),
+      );
       const ids = [
         ...new Set(
           parsed.cards.flatMap((c) =>
@@ -224,11 +232,12 @@ export default class AnkiForgePlugin extends Plugin {
           ),
         ),
       ];
-      const mediaWarnings = await expandNoteEmbeds(
+      const prepared = await expandNoteEmbeds(
         this.app,
         file,
         parsed.cards,
       );
+      const mediaWarnings = prepared.warnings;
       const existing = new Map(
         (await client.notesInfo(ids)).map((note) => [note.noteId, note]),
       );
@@ -239,11 +248,12 @@ export default class AnkiForgePlugin extends Plugin {
           ? parentPath.replaceAll("/", "::")
           : this.settings.deck);
       const plan = planSync(
-        parsed.cards,
+        prepared.cards,
         this.state,
         existing,
         file.path,
         deck,
+        findForgeMarkers(source),
       );
       if (!(await approveSync(this.app, file.path, plan))) {
         await this.removeUncommittedMarkers(file, provisionalKeys);
@@ -254,19 +264,23 @@ export default class AnkiForgePlugin extends Plugin {
         await this.saveSettings();
         return;
       }
+      if ((await this.app.vault.read(file)) !== source)
+        throw new Error("The note changed during sync. Retry the sync.");
       mediaWarnings.push(
-        ...(await uploadMedia(this.app, client, file, parsed.cards)),
+        ...(await uploadMedia(this.app, client, file, prepared.cards)),
       );
-      const summary = await new SyncEngine(client).apply(
+      if ((await this.app.vault.read(file)) !== source)
+        throw new Error("The note changed during sync. Retry the sync.");
+      const result = await new SyncEngine(client).apply(
         plan,
-        this.state,
         deck,
         `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`,
-        file.path,
         this.managedTags(),
       );
+      commitSyncResult(this.state, result, deck, file.path, sourceSnapshots);
+      const summary = result.summary;
       const failedKeys = provisionalKeys.filter(
-        (key) => !this.state.cards[key],
+        (key) => !this.state.cards[key] && !summary.uncertainKeys.includes(key),
       );
       await this.removeUncommittedMarkers(file, failedKeys);
       provisionalKeys = [];

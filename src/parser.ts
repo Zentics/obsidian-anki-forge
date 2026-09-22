@@ -1,5 +1,5 @@
 import type { CardKind, ParsedCard, ParsedDocument } from "./domain";
-import type { CardSnapshot } from "./domain";
+import { duplicateCardKeys } from "./markdown-edits";
 
 export interface ParserOptions {
   cardTag: string;
@@ -18,7 +18,13 @@ const stableMarker = /^\s*\^(af-[a-zA-Z0-9_-]+)\s*$/;
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function maskInlineMarkdown(line: string): string {
+function escapedAt(line: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && line[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+}
+
+function maskInlineMarkdown(line: string, maskMath = true): string {
   const masked = [...line];
   const hide = (start: number, end: number) => {
     for (let i = start; i < end; i++) masked[i] = " ";
@@ -26,33 +32,41 @@ function maskInlineMarkdown(line: string): string {
   for (let index = 0; index < line.length;) {
     if (line.startsWith("<!--", index)) {
       const end = line.indexOf("-->", index + 4);
-      if (end >= 0) {
-        hide(index, end + 3);
-        index = end + 3;
-        continue;
-      }
+      hide(index, end >= 0 ? end + 3 : line.length);
+      if (end < 0) break;
+      index = end + 3;
+      continue;
     }
     if (line[index] === "`") {
       const delimiter = /^`+/.exec(line.slice(index))![0];
       const end = line.indexOf(delimiter, index + delimiter.length);
-      if (end >= 0) {
-        hide(index, end + delimiter.length);
-        index = end + delimiter.length;
-        continue;
-      }
+      hide(index, end >= 0 ? end + delimiter.length : line.length);
+      if (end < 0) break;
+      index = end + delimiter.length;
+      continue;
     }
-    if (line[index] === "$" && line[index - 1] !== "\\") {
+    if (maskMath && line[index] === "$" && !escapedAt(line, index)) {
       const delimiter = line[index + 1] === "$" ? "$$" : "$";
       const end = line.indexOf(delimiter, index + delimiter.length);
-      if (end >= 0) {
-        hide(index, end + delimiter.length);
-        index = end + delimiter.length;
-        continue;
-      }
+      hide(index, end >= 0 ? end + delimiter.length : line.length);
+      if (end < 0) break;
+      index = end + delimiter.length;
+      continue;
     }
     index++;
   }
   return masked.join("");
+}
+
+function displayMathDelimiters(line: string): number {
+  const visible = maskInlineMarkdown(line, false);
+  let count = 0;
+  for (let i = 0; i < visible.length - 1; i++)
+    if (visible.startsWith("$$", i) && !escapedAt(visible, i)) {
+      count++;
+      i++;
+    }
+  return count;
 }
 
 function cardTag(line: string, options: ParserOptions): RegExpExecArray | null {
@@ -118,11 +132,6 @@ function cloze(line: string): string | undefined {
   let found = false;
   let output = "";
   let index = 0;
-  const escaped = (at: number) => {
-    let slashes = 0;
-    for (let i = at - 1; i >= 0 && line[i] === "\\"; i--) slashes++;
-    return slashes % 2 === 1;
-  };
   while (index < line.length) {
     const char = line[index]!;
     if (char === "`") {
@@ -136,10 +145,10 @@ function cloze(line: string): string | undefined {
       index = end + run.length;
       continue;
     }
-    if (char === "$" && !escaped(index)) {
+    if (char === "$" && !escapedAt(line, index)) {
       const delimiter = line[index + 1] === "$" ? "$$" : "$";
       let end = index + delimiter.length;
-      while ((end = line.indexOf(delimiter, end)) >= 0 && escaped(end))
+      while ((end = line.indexOf(delimiter, end)) >= 0 && escapedAt(line, end))
         end += delimiter.length;
       if (end < 0) {
         output += line.slice(index);
@@ -161,7 +170,7 @@ function cloze(line: string): string | undefined {
         }
       }
     }
-    if (char === "{" && !escaped(index)) {
+    if (char === "{" && !escapedAt(line, index)) {
       const end = line.indexOf("}", index + 1);
       if (end >= 0) {
         const body = line.slice(index + 1, end);
@@ -186,9 +195,41 @@ function markerAheadBeforeCard(
   start: number,
   options: ParserOptions,
 ): boolean {
+  let comment = false;
+  let fence: string | undefined;
+  let displayMath = false;
   for (let index = start; index < lines.length; index++) {
     const line = (lines[index] ?? "").replace(/\r?\n$/, "");
+    if (comment) {
+      if (line.includes("-->")) comment = false;
+      continue;
+    }
+    if (fence) {
+      const closing = line.trim().match(/^(`{3,}|~{3,})/)?.[1];
+      if (closing && closing[0] === fence[0] && closing.length >= fence.length)
+        fence = undefined;
+      continue;
+    }
+    const delimiters = displayMathDelimiters(line);
+    if (displayMath) {
+      if (delimiters % 2 === 1) displayMath = false;
+      continue;
+    }
     if (stableMarker.test(line)) return true;
+    const commentAt = line.indexOf("<!--");
+    if (commentAt >= 0 && line.indexOf("-->", commentAt + 4) < 0) {
+      comment = true;
+      continue;
+    }
+    const opening = line.trim().match(/^(`{3,}|~{3,})/)?.[1];
+    if (opening) {
+      fence = opening;
+      continue;
+    }
+    if (delimiters % 2 === 1) {
+      displayMath = true;
+      continue;
+    }
     if (!line.trim()) continue;
     const text = splitTags(line).text;
     if (
@@ -221,6 +262,8 @@ export function parseMarkdown(
   let displayMath = false;
   let displayMathStart = 0;
   let fenceStart = 0;
+  let htmlComment = false;
+  let htmlCommentStart = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i] ?? "";
@@ -241,6 +284,11 @@ export function parseMarkdown(
       offset += raw.length;
       continue;
     }
+    if (htmlComment) {
+      if (line.includes("-->")) htmlComment = false;
+      offset += raw.length;
+      continue;
+    }
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
       const token = fenceMatch[1]!;
@@ -257,7 +305,12 @@ export function parseMarkdown(
       offset += raw.length;
       continue;
     }
-    const displayDelimiters = [...line.matchAll(/(?<!\\)\$\$/g)].length;
+    const commentAt = line.indexOf("<!--");
+    if (!displayMath && commentAt >= 0 && line.indexOf("-->", commentAt + 4) < 0) {
+      htmlComment = true;
+      htmlCommentStart = i + 1;
+    }
+    const displayDelimiters = displayMathDelimiters(line);
     if (displayMath) {
       if (displayDelimiters % 2 === 1) displayMath = false;
       offset += raw.length;
@@ -313,18 +366,22 @@ export function parseMarkdown(
         const answer: string[] = [];
         let answerDisplayMath = false;
         let answerFence: string | undefined;
+        let answerComment = false;
         let answerMathStart = 0;
         let answerFenceStart = 0;
         if (mode !== "spaced")
           for (let j = i + 1; j < lines.length; j++) {
             const nextLine = (lines[j] ?? "").replace(/\r?\n$/, "");
             const nextText = splitTags(nextLine).text;
-            const mathDelimiters = [...nextLine.matchAll(/(?<!\\)\$\$/g)]
-              .length;
+            const commentAt = nextLine.indexOf("<!--");
+            const startsComment = !answerFence && !answerDisplayMath && commentAt >= 0 && nextLine.indexOf("-->", commentAt + 4) < 0;
+            const inComment = answerComment || startsComment;
+            const mathDelimiters = inComment ? 0 : displayMathDelimiters(nextLine);
             const isDisplayMath = answerDisplayMath || mathDelimiters > 0;
-            const fenceMatch = nextLine.trim().match(/^(`{3,}|~{3,})/);
+            const fenceMatch = inComment ? null : nextLine.trim().match(/^(`{3,}|~{3,})/);
             const inCodeFence = Boolean(answerFence || fenceMatch);
             if (
+              !inComment &&
               !isDisplayMath &&
               !inCodeFence &&
               ((!nextLine.trim() &&
@@ -340,6 +397,8 @@ export function parseMarkdown(
             rangeEnd += (lines[j] ?? "").length;
             markerOffset = rangeEnd;
             consumedUntil = j;
+            if (answerComment && nextLine.includes("-->")) answerComment = false;
+            else if (startsComment) answerComment = true;
             if (mathDelimiters % 2 === 1)
               answerDisplayMath = !answerDisplayMath;
             if (mathDelimiters % 2 === 1 && answerDisplayMath)
@@ -365,6 +424,11 @@ export function parseMarkdown(
             line: answerFenceStart,
             message: "Unterminated code fence in card answer",
           });
+        if (answerComment)
+          diagnostics.push({
+            line: i + 1,
+            message: "Unterminated HTML comment in card answer",
+          });
         candidate = {
           kind:
             mode === "reverse"
@@ -386,8 +450,7 @@ export function parseMarkdown(
         // closing delimiter is on a later line. Keep that entire block in the
         // card so its Forge marker is placed after the closing `$$`, not
         // inside the equation.
-        let answerDisplayMath =
-          [...parsedInline.back.matchAll(/(?<!\\)\$\$/g)].length % 2 === 1;
+        let answerDisplayMath = displayMathDelimiters(parsedInline.back) % 2 === 1;
         if (answerDisplayMath) {
           const answer = [parsedInline.back];
           const answerMathStart = i + 1;
@@ -397,7 +460,7 @@ export function parseMarkdown(
             rangeEnd += (lines[j] ?? "").length;
             markerOffset = rangeEnd;
             consumedUntil = j;
-            const delimiters = [...nextLine.matchAll(/(?<!\\)\$\$/g)].length;
+            const delimiters = displayMathDelimiters(nextLine);
             if (delimiters % 2 === 1) answerDisplayMath = false;
             if (!answerDisplayMath) break;
           }
@@ -455,117 +518,32 @@ export function parseMarkdown(
       line: displayMathStart,
       message: "Unterminated display math",
     });
+  if (htmlComment)
+    diagnostics.push({
+      line: htmlCommentStart,
+      message: "Unterminated HTML comment",
+    });
   return { cards, deck, globalTags, diagnostics };
 }
 
-export function insertMarkers(
-  source: string,
-  cards: ParsedCard[],
-  makeKey: () => string,
-): { source: string; keys: string[] } {
-  const missing = cards
-    .filter((c) => !c.key)
-    .map((card) => ({ card, key: makeKey() }));
-  const keys = missing.map((item) => item.key);
-  for (const { card, key } of missing.sort(
-    (a, b) => b.card.markerOffset - a.card.markerOffset,
-  )) {
-    const prefix =
-      card.markerOffset > 0 && source[card.markerOffset - 1] !== "\n"
-        ? "\n"
-        : "";
-    source =
-      source.slice(0, card.markerOffset) +
-      `${prefix}^af-${key}\n` +
-      source.slice(card.markerOffset);
-  }
-  return { source, keys };
-}
-
-export function duplicateCardKeys(cards: ParsedCard[]): string[] {
-  const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const card of cards)
-    if (card.key && seen.has(card.key)) duplicates.add(card.key);
-    else if (card.key) seen.add(card.key);
-  return [...duplicates];
-}
-
-export function serializeSnapshot(
-  value: CardSnapshot,
-  card?: ParsedCard,
-): string {
-  const tags = value.tags.length
-    ? ` ${value.tags.map((tag) => `#${tag.replaceAll("::", "/")}`).join(" ")}`
-    : "";
-  if (value.kind === "cloze")
-    return value.front.replace(/\{\{c(\d+)::(.+?)\}\}/g, "{$1:$2}") + tags;
-  if (card?.sourceStyle === "tagged") {
-    const tag =
-      card.sourceTag ??
-      `#card${value.kind === "reversed" ? "-reverse" : value.kind === "spaced" ? "-spaced" : ""}`;
-    return `${value.front} ${tag}${tags}${value.kind === "spaced" || !value.back ? "" : `\n${value.back}`}`;
-  }
-  if (card?.sourceStyle === "inline" && value.back.includes("\n")) {
-    const tag = `${card.sourceTag ?? "#card"}${value.kind === "reversed" ? "-reverse" : ""}`;
-    return `${value.front} ${tag}${tags}\n${value.back}`;
-  }
-  if (value.kind === "spaced") return `${value.front} #card-spaced${tags}`;
-  return `${value.front}${value.kind === "reversed" ? ":::" : "::"}${value.back}${tags}`;
-}
-
-export function applyRemoteCards(
-  source: string,
-  changes: { card: ParsedCard; value: CardSnapshot }[],
-  strikes: ParsedCard[] = [],
-  inheritedTags: string[] = [],
-): string {
-  const inherited = new Set(inheritedTags);
-  const edits = changes.map(({ card, value }) => ({
-    card,
-    replacement:
-      serializeSnapshot(
-        { ...value, tags: value.tags.filter((tag) => !inherited.has(tag)) },
-        card,
-      ) +
-      (source.slice(card.range.start, card.range.end).endsWith("\n")
-        ? "\n"
-        : ""),
-  }));
-  for (const card of strikes) {
-    const original = source.slice(card.range.start, card.range.end);
-    const replacement = original
-      .split(/(?<=\n)/)
-      .map((part) => {
-        const newline = part.endsWith("\n") ? "\n" : "";
-        const text = part.replace(/\r?\n$/, "");
-        return text.trim() ? `~~${text}~~${newline}` : part;
-      })
-      .join("");
-    edits.push({ card, replacement });
-  }
-  for (const { card, replacement } of edits.sort(
-    (a, b) => b.card.range.start - a.card.range.start,
-  ))
-    source =
-      source.slice(0, card.range.start) +
-      replacement +
-      source.slice(card.range.end);
-  return source;
-}
-
-export function removeForgeMarkers(source: string, keys: string[]): string {
-  for (const key of keys) {
-    const escaped = key.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
-    source = source.replace(
-      new RegExp(`^\\s*\\^af-${escaped}\\s*\\r?\\n?`, "m"),
-      "",
+export function assertValidDocument(doc: ParsedDocument): void {
+  if (doc.diagnostics.length)
+    throw new Error(
+      doc.diagnostics.map((item) => `Line ${item.line}: ${item.message}`).join("; "),
     );
-  }
-  return source;
+  const duplicateKeys = duplicateCardKeys(doc.cards);
+  if (duplicateKeys.length)
+    throw new Error(
+      `Duplicate Forge key${duplicateKeys.length === 1 ? "" : "s"}: ${duplicateKeys.join(", ")}. Give each card its own ^af-… line.`,
+    );
 }
 
-/** Repairs block IDs produced by the early no-final-newline bug. */
-export function separateInlineForgeMarkers(source: string): string {
-  return source.replace(/([^\n])\^(af-[a-zA-Z0-9_-]+)\s*$/gm, "$1\n^$2");
-}
+export {
+  findForgeMarkers,
+  insertMarkers,
+  duplicateCardKeys,
+  serializeSnapshot,
+  applyRemoteCards,
+  removeForgeMarkers,
+  separateInlineForgeMarkers,
+} from "./markdown-edits";

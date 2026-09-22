@@ -43,6 +43,29 @@ type ToggleSetting =
   | "syncOnClose"
   | "pullOnOpen";
 
+const controls = [
+  { name: "AnkiConnect endpoint", type: "text", key: "endpoint" },
+  { name: "Default deck", type: "text", key: "deck" },
+  { name: "Use folder decks", type: "toggle", key: "folderDecks" },
+  { name: "Include heading context", type: "toggle", key: "context" },
+  { name: "Card tag", type: "text", key: "cardTag" },
+  { name: "Inline separator", type: "text", key: "inlineSeparator" },
+  { name: "Reversed separator", type: "text", key: "reverseSeparator" },
+  { name: "Default Anki tag", type: "text", key: "defaultTag" },
+  {
+    name: "Automatically sync when leaving a note",
+    type: "toggle",
+    key: "syncOnClose",
+    desc: "Syncs opted-in notes after you switch away from them.",
+  },
+  {
+    name: "Automatically pull when opening a note",
+    type: "toggle",
+    key: "pullOnOpen",
+    desc: "Checks opted-in notes for changes made in Anki.",
+  },
+] as const;
+
 const normalizeText = (
   key: TextSetting,
   value: string,
@@ -70,26 +93,11 @@ export class SettingsTab extends PluginSettingTab {
     super(app, plugin);
   }
   getSettingDefinitions(): SettingDefinitionItem[] {
-    return [
-      this.textDefinition("AnkiConnect endpoint", "endpoint"),
-      this.textDefinition("Default deck", "deck"),
-      this.toggleDefinition("Use folder decks", "folderDecks"),
-      this.toggleDefinition("Include heading context", "context"),
-      this.textDefinition("Card tag", "cardTag"),
-      this.textDefinition("Inline separator", "inlineSeparator"),
-      this.textDefinition("Reversed separator", "reverseSeparator"),
-      this.textDefinition("Default Anki tag", "defaultTag"),
-      this.toggleDefinition(
-        "Automatically sync when leaving a note",
-        "syncOnClose",
-        "Syncs opted-in notes after you switch away from them.",
-      ),
-      this.toggleDefinition(
-        "Automatically pull when opening a note",
-        "pullOnOpen",
-        "Checks opted-in notes for changes made in Anki.",
-      ),
-    ];
+    return controls.map((row) => ({
+      name: row.name,
+      ...("desc" in row ? { desc: row.desc } : {}),
+      control: { type: row.type, key: row.key },
+    }));
   }
   getControlValue(key: string): unknown {
     return this.plugin.settings[key as keyof Settings];
@@ -111,24 +119,9 @@ export class SettingsTab extends PluginSettingTab {
   }
   display() {
     this.containerEl.empty();
-    this.addText("AnkiConnect endpoint", "endpoint");
-    this.addText("Default deck", "deck");
-    this.addToggle("Use folder decks", "folderDecks");
-    this.addToggle("Include heading context", "context");
-    this.addText("Card tag", "cardTag");
-    this.addText("Inline separator", "inlineSeparator");
-    this.addText("Reversed separator", "reverseSeparator");
-    this.addText("Default Anki tag", "defaultTag");
-    this.addToggle(
-      "Automatically sync when leaving a note",
-      "syncOnClose",
-      "Syncs opted-in notes after you switch away from them.",
-    );
-    this.addToggle(
-      "Automatically pull when opening a note",
-      "pullOnOpen",
-      "Checks opted-in notes for changes made in Anki.",
-    );
+    for (const row of controls)
+      if (row.type === "text") this.addText(row.name, row.key);
+      else this.addToggle(row.name, row.key, "desc" in row ? row.desc : undefined);
   }
   private addText(
     name: string,
@@ -158,19 +151,5 @@ export class SettingsTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       }),
     );
-  }
-  private textDefinition(name: string, key: TextSetting): SettingDefinitionItem {
-    return { name, control: { type: "text", key } };
-  }
-  private toggleDefinition(
-    name: string,
-    key: ToggleSetting,
-    desc?: string,
-  ): SettingDefinitionItem {
-    return {
-      name,
-      ...(desc ? { desc } : {}),
-      control: { type: "toggle", key },
-    };
   }
 }

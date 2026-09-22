@@ -1,4 +1,7 @@
-import type { PluginState } from "./domain";
+import type { CardSnapshot, PluginState } from "./domain";
+import type { SyncResult } from "./sync";
+import type { PullSummary } from "./pull";
+import { fingerprint, snapshot } from "./render";
 
 const unsafeCardKeys = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -17,4 +20,40 @@ export function loadState(persisted?: PluginState): PluginState {
   for (const [key, card] of Object.entries(persisted.cards))
     if (!unsafeCardKeys.has(key)) state.cards[key] = card;
   return state;
+}
+
+/** Record only Anki operations that completed successfully. */
+export function commitSyncResult(
+  state: PluginState,
+  result: SyncResult,
+  deck: string,
+  filePath: string,
+  sourceSnapshots: Map<string, CardSnapshot>,
+): void {
+  const deleted = new Set(result.deletedIds);
+  for (const [key, stored] of Object.entries(state.cards))
+    if (deleted.has(stored.noteId)) delete state.cards[key];
+  for (const { card, noteId } of result.succeeded)
+    if (card.key)
+      state.cards[card.key] = {
+        noteId,
+        fingerprint: fingerprint(card),
+        deck,
+        source: sourceSnapshots.get(card.key) ?? snapshot(card),
+        remote: snapshot(card),
+        filePath,
+      };
+}
+
+export function commitPullResult(state: PluginState, result: PullSummary): void {
+  for (const change of result.stateChanges) {
+    if (change.type === "detach") delete state.cards[change.key];
+    else {
+      const stored = state.cards[change.key];
+      if (stored) {
+        stored.source = change.value;
+        stored.remote = change.value;
+      }
+    }
+  }
 }

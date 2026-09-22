@@ -4,7 +4,7 @@ import { ConflictModal } from "./conflict-modal";
 import type { CardSnapshot, PluginState } from "./domain";
 import {
   applyRemoteCards,
-  duplicateCardKeys,
+  assertValidDocument,
   type ParserOptions,
   parseMarkdown,
   removeForgeMarkers,
@@ -37,6 +37,10 @@ export interface PullSummary {
   changed: number;
   detached: number;
   conflicts: number;
+  stateChanges: (
+    | { key: string; type: "detach" }
+    | { key: string; type: "remote"; value: CardSnapshot }
+  )[];
 }
 export async function pullFromAnki(
   app: App,
@@ -46,19 +50,9 @@ export async function pullFromAnki(
   options: Partial<ParserOptions> = {},
   managedTags: string[] = [],
 ): Promise<PullSummary> {
-  let source = await app.vault.read(file);
+  const source = await app.vault.read(file);
   const doc = parseMarkdown(source, options);
-  if (doc.diagnostics.length)
-    throw new Error(
-      doc.diagnostics
-        .map((item) => `Line ${item.line}: ${item.message}`)
-        .join("; "),
-    );
-  const duplicateKeys = duplicateCardKeys(doc.cards);
-  if (duplicateKeys.length)
-    throw new Error(
-      `Duplicate Forge key${duplicateKeys.length === 1 ? "" : "s"}: ${duplicateKeys.join(", ")}`,
-    );
+  assertValidDocument(doc);
   const tracked = doc.cards.filter((c) => c.key && state.cards[c.key]);
   const notes = await client.notesInfo(
     tracked.map((c) => state.cards[c.key!]!.noteId),
@@ -67,7 +61,7 @@ export async function pullFromAnki(
   const detached: string[] = [];
   const struck: typeof tracked = [];
   const changes: { card: (typeof tracked)[number]; value: CardSnapshot }[] = [];
-  const commits: (() => void)[] = [];
+  const stateChanges: PullSummary["stateChanges"] = [];
   let conflicts = 0;
   let cancelled = false;
   for (const card of tracked) {
@@ -77,9 +71,7 @@ export async function pullFromAnki(
     if (!note) {
       detached.push(key);
       struck.push(card);
-      commits.push(() => {
-        delete state.cards[key];
-      });
+      stateChanges.push({ key, type: "detach" });
       continue;
     }
     const local = snapshot(card);
@@ -92,10 +84,7 @@ export async function pullFromAnki(
     const remoteChanged = stored.remote ? !equal(remote, stored.remote) : false;
     if (remoteChanged && !localChanged) {
       changes.push({ card, value: remote });
-      commits.push(() => {
-        stored.source = remote;
-        stored.remote = remote;
-      });
+      stateChanges.push({ key, type: "remote", value: remote });
     } else if (remoteChanged && localChanged) {
       conflicts++;
       await new Promise<void>((resolve) =>
@@ -107,19 +96,14 @@ export async function pullFromAnki(
           }
           if (choice === "remote") {
             changes.push({ card, value: remote });
-            commits.push(() => {
-              stored.source = remote;
-              stored.remote = remote;
-            });
-          } else
-            commits.push(() => {
-              stored.source = local;
-              stored.remote = local;
-            });
+            stateChanges.push({ key, type: "remote", value: remote });
+          }
+          // Keeping Obsidian does not change Anki yet. Preserve both
+          // baselines until a later sync successfully uploads the local card.
           resolve();
         }).open(),
       );
-      if (cancelled) return { changed: 0, detached: 0, conflicts };
+      if (cancelled) return { changed: 0, detached: 0, conflicts, stateChanges: [] };
     }
   }
   if (
@@ -130,13 +114,23 @@ export async function pullFromAnki(
       struck,
     ))
   )
-    return { changed: 0, detached: 0, conflicts };
-  source = removeForgeMarkers(
+    return { changed: 0, detached: 0, conflicts, stateChanges: [] };
+  const updated = removeForgeMarkers(
     applyRemoteCards(source, changes, struck, doc.globalTags),
     detached,
   );
-  if (changes.length || detached.length)
-    await app.vault.process(file, () => source);
-  for (const commit of commits) commit();
-  return { changed: changes.length, detached: detached.length, conflicts };
+  if (changes.length || detached.length) {
+    const reparsed = parseMarkdown(updated, options);
+    assertValidDocument(reparsed);
+    const retained = new Set(reparsed.cards.map((card) => card.key));
+    for (const card of doc.cards)
+      if (card.key && !detached.includes(card.key) && !retained.has(card.key))
+        throw new Error(`Anki edit would detach Forge key ${card.key}. The note was not changed.`);
+    await app.vault.process(file, (current) => {
+      if (current !== source)
+        throw new Error("The note changed while Anki edits were being reviewed. Retry the pull.");
+      return updated;
+    });
+  }
+  return { changed: changes.length, detached: detached.length, conflicts, stateChanges };
 }

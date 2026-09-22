@@ -6,12 +6,14 @@ import { AnkiClient, AnkiError } from "../src/anki";
 describe("AnkiConnect transport", () => {
   afterEach(() => vi.unstubAllGlobals());
   it("validates successful responses", async () => {
-    vi.stubGlobal("window", { setTimeout, clearTimeout });
+    const clear = vi.fn(clearTimeout);
+    vi.stubGlobal("window", { setTimeout, clearTimeout: clear });
     vi.mocked(requestUrl).mockResolvedValue({
       status: 200,
       json: { result: 6, error: null },
     } as never);
     await expect(new AnkiClient().version()).resolves.toBe(6);
+    expect(clear).toHaveBeenCalledOnce();
   });
   it("surfaces action-specific protocol errors", async () => {
     vi.stubGlobal("window", { setTimeout, clearTimeout });

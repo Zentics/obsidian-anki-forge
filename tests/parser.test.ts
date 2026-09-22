@@ -19,6 +19,15 @@ describe("Markdown scanner", () => {
       extractMediaPaths("![[Pasted image 20260805144412.png|323]]"),
     ).toEqual(["Pasted image 20260805144412.png"]);
   });
+  it("handles encoded, literal-percent, and remote image paths", () => {
+    expect(extractMediaPaths("![x](Pasted%20image.png) ![y](100%.png) ![z](https://example.com/x.png)"))
+      .toEqual(["Pasted image.png", "100%.png"]);
+    const html = markdownToAnki("![x](Pasted%20image.png) ![y](https://example.com/x.png)");
+    expect(html).toContain('src="pasted%20image.png"');
+    expect(html).toContain('src="https://example.com/x.png"');
+    expect(markdownToAnki("![x](<Pasted image.png>)"))
+      .toContain('src="pasted%20image.png"');
+  });
   it("renders wiki images as HTML elements rather than escaped markup", () => {
     const html = markdownToAnki("![[Pasted image 20260805144412.png|323]]");
     expect(html).toContain('<img src="pasted%20image%2020260805144412.png"');
@@ -66,6 +75,26 @@ $$`);
     const math = rendered.match(/\\\[([\s\S]*?)\\\]/)?.[1];
     expect(math).toContain("\\begin{aligned}");
     expect(math).not.toContain("<br");
+  });
+  it("leaves math-looking text inside code unchanged when rendering", () => {
+    const fenced = markdownToAnki("```text\n$$not math$$\n```");
+    expect(fenced).toContain("$$not math$$");
+    expect(fenced).not.toContain(String.raw`\[not math\]`);
+    const inline = markdownToAnki("The literal `$x$` is code.");
+    expect(inline).toContain("$x$");
+    expect(inline).not.toContain(String.raw`\(x\)`);
+  });
+  it("renders real multiline math beside fenced code and inline code", () => {
+    const source = "```text\n$$literal$$\n```\n\n$$\nx^2 + y^2\n$$\n\n`$literal$` and $z^2$";
+    const html = markdownToAnki(source);
+    expect(html).toContain("$$literal$$");
+    expect(html).toContain("\\[\nx^2 + y^2\n\\]");
+    expect(html).toContain("$literal$");
+    expect(html).toContain(String.raw`\(z^2\)`);
+  });
+  it("renders math after a literal unmatched backtick", () => {
+    expect(markdownToAnki("A stray `\n\n$$x=1$$"))
+      .toContain(String.raw`\[x=1\]`);
   });
   it("does not confuse user text with its display-math placeholder", () => {
     const rendered = markdownToAnki(
@@ -238,6 +267,86 @@ $$`);
         (c) => c.front,
       ),
     ).toEqual(["Outside {{c1::cloze}}"]);
+  });
+  it("does not let display-math delimiters in inline code hide later cards", () => {
+    const source = "First::A\nExample `$$` in prose\nSecond::B\n";
+    const doc = parseMarkdown(source);
+    expect(doc.diagnostics).toEqual([]);
+    expect(doc.cards.map((card) => card.front)).toEqual(["First", "Second"]);
+  });
+  it("does not let escaped display-math delimiters hide later cards", () => {
+    const source = String.raw`First::A
+Literal \$$ in prose
+Second::B
+`;
+    const doc = parseMarkdown(source);
+    expect(doc.diagnostics).toEqual([]);
+    expect(doc.cards.map((card) => card.front)).toEqual(["First", "Second"]);
+  });
+  it("does not create a card from separators inside an open display-math block", () => {
+    const source = "$$x::y\n$$\nQ::A\n";
+    const doc = parseMarkdown(source);
+    expect(doc.diagnostics).toEqual([]);
+    expect(doc.cards.map((card) => card.front)).toEqual(["Q"]);
+  });
+  it("does not let an unclosed inline code span hide later cards", () => {
+    const doc = parseMarkdown("Example `$$\nQ::A\n");
+    expect(doc.diagnostics).toEqual([]);
+    expect(doc.cards.map((card) => card.front)).toEqual(["Q"]);
+  });
+  it("ignores display math and card syntax inside a multiline HTML comment", () => {
+    const source = "First::A\n<!--\n$$\nHidden::Card\n-->\nSecond::B\n";
+    const doc = parseMarkdown(source);
+    expect(doc.diagnostics).toEqual([]);
+    expect(doc.cards.map((card) => card.front)).toEqual(["First", "Second"]);
+  });
+  it("keeps two display-math blocks in one tagged answer with a marker", () => {
+    const source = "Q #card\n$$\nx=1\n$$\n\n$$\ny=2\n$$\n^af-q\nNext::B\n";
+    const doc = parseMarkdown(source);
+    expect(doc.diagnostics).toEqual([]);
+    expect(doc.cards.map((card) => card.key)).toEqual(["q", undefined]);
+    expect(doc.cards[0]?.back).toContain("$$\n\n$$\ny=2\n$$");
+  });
+  it("keeps a tagged answer across a blank line before protected syntax", () => {
+    for (const protectedText of [
+      "<!--\nFake::Card\n-->",
+      "```text\nFake::Card\n```",
+      "$$\nx::y\n$$",
+    ]) {
+      const source = `Q #card\nFirst\n\n${protectedText}\nSecond\n^af-q\nNext::B\n`;
+      const doc = parseMarkdown(source);
+      expect(doc.diagnostics).toEqual([]);
+      expect(doc.cards.map((card) => card.key)).toEqual(["q", undefined]);
+      expect(doc.cards[0]?.back).toContain("Second");
+    }
+  });
+  it.each([
+    "Q::$$\nx=1\n\n\\frac{a}{b}\n$$\nNext::A\n",
+    "Q::Answer $$\nx=1\n$$\nNext::A\n",
+    "Q #card\nFirst\n\n$$\nx=1\n$$\n^af-existing\nNext::A\n",
+    "Q::$$\r\nx=1\r\n$$\r\nNext::A\r\n",
+  ])("round-trips card markers around multiline math", (source) => {
+    const first = parseMarkdown(source);
+    expect(first.diagnostics).toEqual([]);
+    expect(first.cards).toHaveLength(2);
+    const before = first.cards.map((card) => ({
+      kind: card.kind,
+      front: card.front,
+      back: card.back,
+    }));
+    let next = 0;
+    const marked = insertMarkers(source, first.cards, () => `new-${++next}`).source;
+    const after = parseMarkdown(marked);
+    expect(after.diagnostics).toEqual([]);
+    expect(after.cards.map((card) => ({
+      kind: card.kind,
+      front: card.front,
+      back: card.back,
+    }))).toEqual(before);
+    expect(after.cards.map((card) => card.key)).toEqual([
+      first.cards[0]?.key ?? "new-1",
+      first.cards[0]?.key ? "new-1" : "new-2",
+    ]);
   });
 
   it("parses multiline tagged answers as one card", () => {

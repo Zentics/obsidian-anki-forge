@@ -17,9 +17,17 @@ const md: MarkdownIt = new MarkdownIt({
     return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
 });
-const RENDER_VERSION = 5;
-const mediaName = (path: string) =>
-  (path.split("/").pop() ?? path).toLocaleLowerCase("en-US");
+const RENDER_VERSION = 7;
+const mediaName = (path: string) => {
+  const unwrapped = path.replace(/^<|>$/g, "");
+  let decoded = unwrapped;
+  try {
+    decoded = decodeURIComponent(unwrapped);
+  } catch {
+    // A literal percent sign is a valid character in a vault filename.
+  }
+  return (decoded.split("/").pop() ?? decoded).toLocaleLowerCase("en-US");
+};
 export function snapshot(card: ParsedCard): CardSnapshot {
   return {
     kind: card.kind,
@@ -27,6 +35,92 @@ export function snapshot(card: ParsedCard): CardSnapshot {
     back: card.back,
     tags: [...card.tags].sort(),
   };
+}
+
+/** Preserve offsets while hiding Markdown code from math substitutions. */
+function maskCode(value: string): string {
+  const masked = [...value];
+  const hasClosingRun = (after: number, length: number) => {
+    for (let at = value.indexOf("`", after); at >= 0; at = value.indexOf("`", at)) {
+      const run = /^`+/.exec(value.slice(at))![0].length;
+      if (run === length) return true;
+      at += run;
+    }
+    return false;
+  };
+  const lines = value.split(/(?<=\n)/);
+  let offset = 0;
+  let fence: string | undefined;
+  let inlineRun: number | undefined;
+  for (const raw of lines) {
+    const line = raw.replace(/\r?\n$/, "");
+    const fenceMatch = inlineRun ? null : /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence || fenceMatch) {
+      for (let i = offset; i < offset + line.length; i++) masked[i] = " ";
+      const token = fenceMatch?.[1];
+      if (fence && token && token[0] === fence[0] && token.length >= fence.length)
+        fence = undefined;
+      else if (!fence) fence = token;
+      offset += raw.length;
+      continue;
+    }
+    for (let i = 0; i < line.length;) {
+      if (line[i] !== "`") {
+        if (inlineRun)
+          masked[offset + i] = " ";
+        i++;
+        continue;
+      }
+      const run = /^`+/.exec(line.slice(i))![0].length;
+      if (!inlineRun && !hasClosingRun(offset + i + run, run)) {
+        i += run;
+        continue;
+      }
+      if (!inlineRun || inlineRun === run) {
+        inlineRun = inlineRun ? undefined : run;
+      }
+      for (let j = i; j < i + run; j++) masked[offset + j] = " ";
+      i += run;
+    }
+    offset += raw.length;
+  }
+  return masked.join("");
+}
+
+function escapedAt(value: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && value[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+}
+
+function replaceMathOutsideCode(value: string, displayMath: string[], tokenPrefix: string): string {
+  const visible = maskCode(value);
+  let result = "";
+  let cursor = 0;
+  for (const match of visible.matchAll(/\$\$([\s\S]+?)\$\$/g)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (escapedAt(value, start) || escapedAt(value, end - 2)) continue;
+    result += value.slice(cursor, start);
+    const token = `${tokenPrefix}${displayMath.length}TOKEN`;
+    displayMath.push(value.slice(start + 2, end - 2));
+    result += `\n\n${token}\n\n`;
+    cursor = end;
+  }
+  result += value.slice(cursor);
+
+  const inlineVisible = maskCode(result);
+  value = result;
+  result = "";
+  cursor = 0;
+  for (const match of inlineVisible.matchAll(/(^|[^$])\$([^\n$]+?)\$/g)) {
+    const start = match.index + match[1]!.length;
+    const end = match.index + match[0].length;
+    if (escapedAt(value, start) || escapedAt(value, end - 1)) continue;
+    result += value.slice(cursor, start) + `\\\\(${value.slice(start + 1, end - 1)}\\\\)`;
+    cursor = end;
+  }
+  return result + value.slice(cursor);
 }
 export function markdownToAnki(value: string): string {
   const displayMath: string[] = [];
@@ -44,21 +138,17 @@ export function markdownToAnki(value: string): string {
     .replace(
       /!\[([^\]]*)\]\(([^)]+)\)/g,
       (_m, alt: string, path: string) =>
-        `![${alt}](${encodeURI(mediaName(path))})`,
+        /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path.replace(/^<|>$/g, ""))
+          ? `![${alt}](${path})`
+          : `![${alt}](${encodeURI(mediaName(path))})`,
     )
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "[$2]($1)")
-    .replace(/\[\[([^\]]+)\]\]/g, "[$1]($1)")
-    // Keep display math out of markdown-it while it applies `breaks: true`.
-    // Otherwise every source newline becomes a <br> inside Anki's MathJax
-    // delimiter and Anki later serializes the equation as a single line.
-    .replace(/\$\$([\s\S]+?)\$\$/g, (_match, body: string) => {
-      const token = `${displayMathToken}${displayMath.length}TOKEN`;
-      displayMath.push(body);
-      return `\n\n${token}\n\n`;
-    })
-    .replace(/(^|[^$])\$([^\n$]+?)\$/g, "$1\\\\($2\\\\)");
+    .replace(/\[\[([^\]]+)\]\]/g, "[$1]($1)");
+  // Keep display math out of markdown-it while it applies `breaks: true`.
+  // Code spans and fences are excluded from math conversion.
+  const withMath = replaceMathOutsideCode(expanded, displayMath, displayMathToken);
   return md
-    .render(expanded)
+    .render(withMath)
     .replace(
       new RegExp(`<p>${displayMathToken}(\\d+)TOKEN<\\/p>\\n?`, "g"),
       (_match, index: string) =>

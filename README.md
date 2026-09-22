@@ -169,6 +169,8 @@ npm run check
 
 `npm run check` runs the test suite, TypeScript checks, and the production build. The finished plugin files are written to `dist/`.
 
+See [Sync architecture](ARCHITECTURE.md) for the data flow and safety invariants.
+
 ## License
 
 [MIT](LICENSE)

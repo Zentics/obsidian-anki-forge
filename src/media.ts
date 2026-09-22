@@ -5,9 +5,16 @@ import type { ParsedCard } from "./domain";
 const mediaPattern =
   /!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|svg|mp3|wav|m4a|ogg|flac))(?:\|[^\]]+)?\]\]|!\[[^\]]*\]\(([^)]+)\)/giu;
 export function extractMediaPaths(markdown: string): string[] {
-  return [...markdown.matchAll(mediaPattern)].map((match) =>
-    decodeURIComponent((match[1] ?? match[2] ?? "").trim().replace(/^<|>$/g, "")),
-  );
+  return [...markdown.matchAll(mediaPattern)]
+    .map((match) => (match[1] ?? match[2] ?? "").trim().replace(/^<|>$/g, ""))
+    .filter((path) => !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path))
+    .map((path) => {
+      try {
+        return decodeURIComponent(path);
+      } catch {
+        return path;
+      }
+    });
 }
 function base64(buffer: ArrayBuffer) {
   const bytes = new Uint8Array(buffer);
@@ -81,9 +88,10 @@ export async function expandNoteEmbeds(
   app: App,
   file: TFile,
   cards: ParsedCard[],
-): Promise<string[]> {
+): Promise<{ cards: ParsedCard[]; warnings: string[] }> {
   const warnings: string[] = [];
-  for (const card of cards)
+  const expanded = cards.map((card) => ({ ...card }));
+  for (const card of expanded)
     for (const side of ["front", "back"] as const) {
       const value = card[side];
       const matches = [...value.matchAll(noteEmbed)];
@@ -111,5 +119,5 @@ export async function expandNoteEmbeds(
       }
       card[side] = result;
     }
-  return warnings;
+  return { cards: expanded, warnings };
 }

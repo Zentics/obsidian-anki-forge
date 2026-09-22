@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { AnkiNote } from "../src/anki";
+import { AnkiError, type AnkiNote } from "../src/anki";
 import type { PluginState } from "../src/domain";
-import { parseMarkdown } from "../src/parser";
-import { fingerprint } from "../src/render";
+import { findForgeMarkers, parseMarkdown } from "../src/parser";
+import { fingerprint, snapshot } from "../src/render";
 import { isZeroingPlan, planSync, SyncEngine } from "../src/sync";
+import { commitSyncResult } from "../src/state";
 
 describe("sync planning", () => {
   it("separates creates, updates, unchanged, and removals", () => {
@@ -57,6 +58,17 @@ describe("sync planning", () => {
     expect(plan.remove).toEqual([1, 2]);
     expect(isZeroingPlan(plan)).toBe(true);
   });
+  it("does not delete a note while its marker remains in the source", () => {
+    const state: PluginState = {
+      version: 1,
+      cards: { key: { noteId: 4, fingerprint: "old", filePath: "note.md" } },
+    };
+    const source = "Text the parser cannot recognize\n^af-key\n";
+    expect(planSync([], state, new Map(), "note.md", "Default", findForgeMarkers(source)).remove)
+      .toEqual([]);
+    expect(planSync([], state, new Map(), "note.md", "Default", findForgeMarkers("")).remove)
+      .toEqual([4]);
+  });
   it("plans an update when only the destination deck changes", () => {
     const card = parseMarkdown("Question::Answer\n^af-key\n").cards[0]!;
     const state: PluginState = {
@@ -79,6 +91,48 @@ describe("sync planning", () => {
 });
 
 describe("fault isolation", () => {
+  it("marks a timed out creation as uncertain so its key can be reconciled", async () => {
+    const cards = parseMarkdown("Q::A\n^af-timeout\n").cards;
+    const fake = {
+      modelNames: async () => [],
+      createModel: async () => 1,
+      createDeck: async () => 1,
+      addNote: async () => { throw new AnkiError("Timed out after 10000ms", "addNote", true); },
+      deleteNotes: async () => null,
+    };
+    const result = await new SyncEngine(fake as never).apply(
+      { cards, create: cards, update: [], remove: [], unchanged: 0 },
+      "Default",
+      "source",
+    );
+
+    expect(result.summary.uncertainKeys).toEqual(["timeout"]);
+    expect(result.succeeded).toEqual([]);
+  });
+
+  it("stores the authored card separately from expanded embed content", async () => {
+    const authored = parseMarkdown("Q::![[Answer]]\n^af-embed\n").cards[0]!;
+    const expanded = { ...authored, back: "Expanded answer" };
+    const fake = {
+      modelNames: async () => [],
+      createModel: async () => 1,
+      createDeck: async () => 1,
+      addNote: async () => 42,
+      deleteNotes: async () => null,
+    };
+    const state = createStateForTest();
+
+    const result = await new SyncEngine(fake as never).apply(
+      { cards: [expanded], create: [expanded], update: [], remove: [], unchanged: 0 },
+      "Default",
+      "source",
+    );
+    commitSyncResult(state, result, "Default", "note.md", new Map([["embed", snapshot(authored)]]));
+
+    expect(state.cards.embed?.source?.back).toBe("![[Answer]]");
+    expect(state.cards.embed?.remote?.back).toBe("Expanded answer");
+  });
+
   it("preserves user-defined fields on Forge note models", async () => {
     const cards = parseMarkdown("Question::Answer\n^af-safe\n").cards;
     const removed: string[] = [];
@@ -107,7 +161,6 @@ describe("fault isolation", () => {
 
     await new SyncEngine(fake as never).apply(
       { cards, create: cards, update: [], remove: [], unchanged: 0 },
-      createStateForTest(),
       "Default",
       "source",
     );
@@ -151,16 +204,15 @@ describe("fault isolation", () => {
       changeDeck: async () => null,
     };
     const state: PluginState = { version: 1, cards: {} };
-    const summary = await new SyncEngine(fake as never).apply(
+    const result = await new SyncEngine(fake as never).apply(
       { cards, create: cards, update: [], remove: [], unchanged: 0 },
-      state,
       "Default",
       "source",
-      "",
       ["obsidian"],
     );
-    expect(summary.created).toBe(1);
-    expect(summary.failures).toHaveLength(1);
+    commitSyncResult(state, result, "Default", "", new Map());
+    expect(result.summary.created).toBe(1);
+    expect(result.summary.failures).toHaveLength(1);
     expect(state.cards.ok?.noteId).toBe(42);
   });
   it("does not record a failed update as synchronized", async () => {
@@ -201,7 +253,7 @@ describe("fault isolation", () => {
         valid: { noteId: 2, fingerprint: "old" },
       },
     };
-    const summary = await new SyncEngine(fake as never).apply(
+    const result = await new SyncEngine(fake as never).apply(
       {
         cards,
         create: [],
@@ -212,14 +264,70 @@ describe("fault isolation", () => {
         remove: [],
         unchanged: 0,
       },
-      state,
       "Default",
       "source",
     );
-    expect(summary.updated).toBe(1);
-    expect(summary.failures).toEqual(["Line 1: bad field"]);
+    commitSyncResult(state, result, "Default", "", new Map());
+    expect(result.summary.updated).toBe(1);
+    expect(result.summary.failures).toEqual(["Line 1: bad field"]);
     expect(state.cards.broken?.fingerprint).toBe("old");
     expect(state.cards.valid?.fingerprint).toBe(fingerprint(cards[1]!));
+  });
+  it("retains mappings when Anki deletion fails after an update", async () => {
+    const card = parseMarkdown("Q::New\n^af-keep\n").cards[0]!;
+    const state: PluginState = {
+      version: 1,
+      cards: {
+        keep: { noteId: 1, fingerprint: "old" },
+        gone: { noteId: 2, fingerprint: "old" },
+      },
+    };
+    const fake = {
+      modelNames: async () => [],
+      createModel: async () => 1,
+      createDeck: async () => 1,
+      updateNoteFields: async () => null,
+      addTags: async () => null,
+      removeTags: async () => null,
+      changeDeck: async () => null,
+      deleteNotes: async () => { throw new Error("Anki unavailable"); },
+    };
+    const result = await new SyncEngine(fake as never).apply(
+      {
+        cards: [card], create: [],
+        update: [{ card, noteId: 1, existing: { noteId: 1, modelName: "", tags: [], fields: {}, cards: [] } }],
+        remove: [2], unchanged: 0,
+      },
+      "Default",
+      "source",
+    );
+
+    commitSyncResult(state, result, "Default", "note.md", new Map());
+    expect(state.cards.keep?.fingerprint).toBe(fingerprint(card));
+    expect(state.cards.gone?.noteId).toBe(2);
+    expect(result.summary.deleted).toBe(0);
+    expect(result.summary.failures).toContain("Deleting Anki notes: Anki unavailable");
+  });
+  it("does not silently update a reversed card on a basic Anki model", async () => {
+    const card = parseMarkdown("Q:::A\n^af-key\n").cards[0]!;
+    const fake = {
+      modelNames: async () => [],
+      createModel: async () => 1,
+      createDeck: async () => 1,
+      updateNoteFields: async () => { throw new Error("should not update"); },
+      deleteNotes: async () => null,
+    };
+    const result = await new SyncEngine(fake as never).apply(
+      {
+        cards: [card], create: [],
+        update: [{ card, noteId: 1, existing: { noteId: 1, modelName: "Anki Forge Basic", tags: [], fields: {} } }],
+        remove: [], unchanged: 0,
+      },
+      "Default",
+      "source",
+    );
+    expect(result.succeeded).toEqual([]);
+    expect(result.summary.failures[0]).toContain("Anki note model migration");
   });
 });
 
