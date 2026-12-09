@@ -1,6 +1,6 @@
 # Anki Forge
 
-This unofficial fork of [Anki Forge by wavey](https://github.com/keptan/obsidian-anki) adds support for bare `<u>text</u>` and uses each note’s vault-relative path as its default Anki deck. For example, `Study/Biology/Cells.md` becomes `Study::Biology::Cells`. The project is distributed under the [MIT License](LICENSE).
+This unofficial fork of [Anki Forge by wavey](https://github.com/keptan/obsidian-anki) adds multiline card syntax, direct links back to a card's question, underlined text, and decks based on note paths. It is distributed under the [MIT License](LICENSE).
 
 For contributions, see [CONTRIBUTING.md](CONTRIBUTING.md). Please use fictional examples in issues and pull requests.
 
@@ -16,6 +16,14 @@ Anki Forge finds cards in your Markdown notes, shows you what will change, and s
 - Include images, audio, Markdown formatting, math, code, and embedded notes.
 - Keep cards organized with note tags, folder-based decks, and frontmatter.
 
+## Changes in this fork
+
+| Version | Changes |
+| --- | --- |
+| 0.1.12 | **Open source note** jumps to the card's question in Obsidian. Existing links can be refreshed through the sync preview. |
+| 0.1.11 | End a question with `::` to put its answer on the following lines. Inline cards and `#card` still work. |
+| 0.1.10 | Added bare `<u>` underline formatting, sync eligibility by default, note-path decks, `anki-deck: none` to exclude a note, and the target deck in the sync preview. Updated build dependencies and bundled third-party license notices. |
+
 ## What you need
 
 - Obsidian 1.5.0 or newer on desktop
@@ -27,7 +35,7 @@ Anki must be open while syncing. Anki Forge connects to AnkiConnect at `http://1
 ## Installation
 
 1. If you already use Anki Forge, back up your Anki collection and your vault’s `.obsidian/plugins/anki-forge/` directory. Remove the original repository from BRAT’s managed list if present.
-2. In Obsidian, open **BRAT → Add Beta Plugin**, enter the URL of this GitHub fork, and select its release.
+2. In Obsidian, open **BRAT → Add Beta Plugin**, enter `Zentics/obsidian-anki-forge`, and select its release.
 3. Enable Anki Forge if needed. Open Anki with AnkiConnect enabled and preview a sync with a small test note.
 
 The fork shares the original `anki-forge` plugin ID and reuses its settings and card mappings.
@@ -125,7 +133,7 @@ Open the command palette and choose one of these commands:
 - **Sync eligible notes in current folder**
 - **Sync all eligible notes**
 
-Before anything changes in Anki, you will see a preview with the number of cards to create, update, or delete. Nothing is applied until you approve it.
+The sync preview shows the target Anki deck and the number of cards to create, update, or delete. Nothing is applied until you approve it.
 
 In Anki, **Open source note** opens Obsidian at the question for that card.
 Keep Anki Forge enabled in Obsidian so it can resolve the card's block ID.
@@ -153,6 +161,8 @@ If a tracked note was deleted in Anki, Anki Forge keeps your Markdown text and v
 
 Cards can contain common Markdown formatting, links, code blocks, math, images, and audio. Local media is copied into Anki's media collection during sync.
 
+Use `<u>underlined text</u>` to underline text in Anki. The tags must be bare, without attributes. Inside code spans or when escaped, the tags appear as text.
+
 Embedded Markdown notes are expanded into the card. You can embed a whole note or one section:
 
 ```markdown
@@ -167,7 +177,7 @@ Missing media or failed cards appear in a report. One bad card does not stop unr
 You can configure:
 
 - The AnkiConnect address
-- The default deck and folder-based decks
+- The default deck and **Use note paths for decks**
 - Default Anki tags
 - Inline and reversed-card separators
 - Heading context on cards
