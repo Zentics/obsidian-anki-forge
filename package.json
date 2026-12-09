@@ -8,12 +8,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Zentics/obsidian-anki.git"
+    "url": "git+https://github.com/Zentics/obsidian-anki-forge.git"
   },
   "bugs": {
-    "url": "https://github.com/Zentics/obsidian-anki/issues"
+    "url": "https://github.com/Zentics/obsidian-anki-forge/issues"
   },
-  "homepage": "https://github.com/Zentics/obsidian-anki#readme",
+  "homepage": "https://github.com/Zentics/obsidian-anki-forge#readme",
   "keywords": [
     "anki",
     "flashcards",

@@ -37,8 +37,8 @@ For a manual installation, download `main.js` and `manifest.json` from the lates
 Release files include signed GitHub build-provenance attestations. After downloading them, verify each file with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify main.js --repo Zentics/obsidian-anki
-gh attestation verify manifest.json --repo Zentics/obsidian-anki
+gh attestation verify main.js --repo Zentics/obsidian-anki-forge
+gh attestation verify manifest.json --repo Zentics/obsidian-anki-forge
 ```
 
 ## Your first cards
