@@ -1,13 +1,13 @@
 import type { AnkiCreateNote, AnkiNote } from "./anki";
 import { AnkiClient, AnkiError } from "./anki";
 import type { ParsedCard, PluginState } from "./domain";
-import { fingerprint, renderCard } from "./render";
+import { fingerprint, renderCard, renderCardExtra } from "./render";
 import { modelDefinitions } from "./models";
 
 export interface SyncPlan {
   cards: ParsedCard[];
   create: ParsedCard[];
-  update: { card: ParsedCard; noteId: number; existing: AnkiNote }[];
+  update: { card: ParsedCard; noteId: number; existing: AnkiNote; linkOnly?: boolean }[];
   remove: number[];
   unchanged: number;
 }
@@ -42,6 +42,7 @@ export function planSync(
   filePath = "",
   deck = "",
   presentKeys: Set<string> = new Set(),
+  sourceLink?: string,
 ): SyncPlan {
   const liveKeys = new Set(
     cards.map((c) => c.key).filter((x): x is string => Boolean(x)),
@@ -53,13 +54,20 @@ export function planSync(
     const stored = card.key ? state.cards[card.key] : undefined;
     const noteId = stored?.noteId;
     const hash = fingerprint(card);
-    if (!noteId || !existing.has(noteId)) create.push(card);
+    const note = noteId ? existing.get(noteId) : undefined;
+    if (!noteId || !note) create.push(card);
     else if (
       !stored ||
       stored.fingerprint !== hash ||
       (deck.length > 0 && stored.deck !== deck)
     )
-      update.push({ card, noteId, existing: existing.get(noteId)! });
+      update.push({ card, noteId, existing: note });
+    else if (
+      sourceLink && card.key && note.fields.Extra &&
+      note.fields.Extra.value.replaceAll("&amp;", "&") !==
+        renderCardExtra(card, sourceLink).replaceAll("&amp;", "&")
+    )
+      update.push({ card, noteId, existing: note, linkOnly: true });
     else unchanged++;
   }
   const remove = Object.entries(state.cards)
@@ -91,8 +99,10 @@ export class SyncEngine {
     };
     const succeeded: SyncResult["succeeded"] = [];
     const deletedIds: number[] = [];
-    await this.ensureModels(plan.cards);
-    await this.anki.createDeck(deck);
+    if (plan.create.length || plan.update.some((item) => !item.linkOnly)) {
+      await this.ensureModels(plan.cards);
+      await this.anki.createDeck(deck);
+    }
     if (plan.create.length) {
       const notes: AnkiCreateNote[] = plan.create.map((card) => ({
         deckName: deck,
@@ -137,8 +147,13 @@ export class SyncEngine {
         Array.from({ length: Math.min(4, notes.length) }, worker),
       );
     }
-    for (const { card, noteId, existing } of plan.update) {
+    for (const { card, noteId, existing, linkOnly } of plan.update) {
       try {
+        if (linkOnly) {
+          await this.anki.updateNoteFields(noteId, { Extra: renderCardExtra(card, sourceLink) });
+          summary.updated++;
+          continue;
+        }
         if (existing.modelName && existing.modelName !== model(card))
           throw new Error(
             `Card type changed from ${existing.modelName} to ${model(card)}. This needs an Anki note model migration.`,

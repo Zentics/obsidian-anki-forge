@@ -39,6 +39,45 @@ describe("sync planning", () => {
     expect(plan.create.map((x) => x.key)).toEqual(["new"]);
     expect(plan.remove).toEqual([3]);
   });
+  it("upgrades old source links in place without rewriting the card or its deck", async () => {
+    const cards = parseMarkdown("First?::A\n^af-first\nSecond?::B\n^af-second\n").cards;
+    const sourceLink = "obsidian://open?vault=Study%20Vault&file=Folder%2FNote.md";
+    const state: PluginState = {
+      version: 1,
+      cards: {
+        first: { noteId: 7, fingerprint: fingerprint(cards[0]!), deck: "Study" },
+        second: { noteId: 8, fingerprint: fingerprint(cards[1]!), deck: "Study" },
+      },
+    };
+    const existing = new Map<number, AnkiNote>(cards.map((_, index) => {
+      const noteId = 7 + index;
+      return [noteId, {
+        noteId,
+        modelName: "Anki Forge Basic",
+        tags: [],
+        fields: { Extra: { value: `<a href="${sourceLink}">Open source note</a>` } },
+      }];
+    }));
+    const plan = planSync(cards, state, existing, "Folder/Note.md", "Study", new Set(), sourceLink);
+    expect(plan.create).toEqual([]);
+    expect(plan.remove).toEqual([]);
+    expect(plan.update.map(({ noteId, linkOnly }) => [noteId, linkOnly])).toEqual([[7, true], [8, true]]);
+
+    const anki = {
+      updateNoteFields: async (noteId: number, fields: Record<string, string>) => {
+        expect(Object.keys(fields)).toEqual(["Extra"]);
+        const key = noteId === 7 ? "first" : "second";
+        expect(fields.Extra).toContain(
+          `obsidian://anki-forge-open-card?vault=Study%20Vault&amp;file=Folder%2FNote.md&amp;key=${key}`,
+        );
+        existing.get(noteId)!.fields.Extra = { value: fields.Extra! };
+      },
+      deleteNotes: async (ids: number[]) => expect(ids).toEqual([]),
+    };
+    const result = await new SyncEngine(anki as never).apply(plan, "Study", sourceLink);
+    expect(result.summary).toMatchObject({ updated: 2, failures: [] });
+    expect(planSync(cards, state, existing, "Folder/Note.md", "Study", new Set(), sourceLink).unchanged).toBe(2);
+  });
   it("never deletes state owned by another file", () => {
     const state: PluginState = {
       version: 1,

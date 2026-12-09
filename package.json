@@ -1,6 +1,6 @@
 {
   "name": "obsidian-anki-forge",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "private": true,
   "description": "A robust Markdown-to-Anki bridge for Obsidian",
   "type": "module",

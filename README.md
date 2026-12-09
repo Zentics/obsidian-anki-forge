@@ -127,6 +127,11 @@ Open the command palette and choose one of these commands:
 
 Before anything changes in Anki, you will see a preview with the number of cards to create, update, or delete. Nothing is applied until you approve it.
 
+In Anki, **Open source note** opens Obsidian at the question for that card.
+Keep Anki Forge enabled in Obsidian so it can resolve the card's block ID.
+For existing cards, run a sync and approve the source-link updates in the
+preview. These updates reuse the existing Anki notes.
+
 Anki Forge can also sync an eligible note when you leave it and check for Anki edits when you open it. Both behaviors can be turned off in settings.
 
 ## Editing cards later

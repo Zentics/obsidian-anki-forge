@@ -221,13 +221,20 @@ export function preserveEquivalentMarkdown(
     return originalBlocks[match]![0];
   });
 }
-export function renderCard(card: ParsedCard, sourceLink: string) {
+export function renderCardExtra(card: ParsedCard, sourceLink: string): string {
+  const link = card.key && sourceLink.startsWith("obsidian://open?")
+    ? sourceLink.replace("obsidian://open?", "obsidian://anki-forge-open-card?") +
+      `&key=${encodeURIComponent(card.key)}`
+    : sourceLink;
   const context = card.context.join(" › ");
-  const extra = [context, `[Open source note](${sourceLink})`]
+  return markdownToAnki([context, `[Open source note](${link})`]
     .filter(Boolean)
-    .join("\n\n");
+    .join("\n\n"));
+}
+
+export function renderCard(card: ParsedCard, sourceLink: string) {
   const common = {
-    Extra: markdownToAnki(extra),
+    Extra: renderCardExtra(card, sourceLink),
     ForgeKey: card.key ?? "",
   };
   return card.kind === "cloze"

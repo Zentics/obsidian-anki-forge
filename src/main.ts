@@ -1,4 +1,4 @@
-import { Notice, Plugin, TFile } from "obsidian";
+import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
 import { AnkiClient } from "./anki";
 import type { PluginState } from "./domain";
 import {
@@ -32,6 +32,13 @@ export default class AnkiForgePlugin extends Plugin {
     const data = (await this.loadData()) as Partial<Data> | null;
     this.settings = { ...DEFAULT_SETTINGS, ...data?.settings };
     this.state = loadState(data?.state);
+    this.registerObsidianProtocolHandler("anki-forge-open-card", (params) => {
+      if (!params.file) return;
+      void this.openSourceCard(params.file, params.key).catch((error: unknown) => {
+        console.error("Anki Forge could not open the source card", error);
+        new Notice("Anki Forge could not open the source card.");
+      });
+    });
     this.addCommand({
       id: "sync-current-note",
       name: "Sync current note to Anki",
@@ -127,6 +134,28 @@ export default class AnkiForgePlugin extends Plugin {
         if (changed) void this.saveSettings();
       }),
     );
+  }
+  private async openSourceCard(path: string, key?: string): Promise<void> {
+    const storedPath = key ? this.state.cards[key]?.filePath : undefined;
+    const file = (storedPath && this.app.vault.getFileByPath(storedPath)) ||
+      this.app.vault.getFileByPath(path);
+    if (!file || file.extension !== "md") {
+      new Notice("Anki Forge could not find the source note.");
+      return;
+    }
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(file, { active: true, state: { mode: "source" } });
+    if (!(leaf.view instanceof MarkdownView) || leaf.view.file !== file) return;
+    const editor = leaf.view.editor;
+    const card = key && parseMarkdown(editor.getValue(), this.parserOptions())
+      .cards.find((candidate) => candidate.key === key);
+    if (!card) {
+      if (key) new Notice("Anki Forge opened the note but could not find the source card.");
+      return;
+    }
+    const position = editor.offsetToPos(card.range.start);
+    editor.setCursor(position);
+    editor.scrollIntoView({ from: position, to: position }, true);
   }
   async saveSettings() {
     await this.saveData({
@@ -252,6 +281,7 @@ export default class AnkiForgePlugin extends Plugin {
       const existing = new Map(
         (await client.notesInfo(ids)).map((note) => [note.noteId, note]),
       );
+      const sourceLink = `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(notePath)}`;
       const plan = planSync(
         prepared.cards,
         this.state,
@@ -259,6 +289,7 @@ export default class AnkiForgePlugin extends Plugin {
         file.path,
         deck,
         findForgeMarkers(source),
+        sourceLink,
       );
       if (!(await approveSync(this.app, notePath, deck, plan))) {
         await this.removeUncommittedMarkers(file, provisionalKeys);
@@ -276,15 +307,16 @@ export default class AnkiForgePlugin extends Plugin {
       }
       if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
-      mediaWarnings.push(
-        ...(await uploadMedia(this.app, client, file, prepared.cards)),
-      );
+      if (plan.create.length || plan.update.some((item) => !item.linkOnly))
+        mediaWarnings.push(
+          ...(await uploadMedia(this.app, client, file, prepared.cards)),
+        );
       if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
       const result = await new SyncEngine(client).apply(
         plan,
         deck,
-        `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`,
+        sourceLink,
         this.managedTags(),
       );
       commitSyncResult(this.state, result, deck, file.path, sourceSnapshots);
