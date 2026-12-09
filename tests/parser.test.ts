@@ -14,6 +14,44 @@ import {
 } from "../src/render";
 
 describe("Markdown scanner", () => {
+  it("reads a separator-ended question with a list after a blank line", () => {
+    const source = "Goals?::\n\n- Confidentiality\n- Integrity\n- Availability\nNext?::Answer";
+    const [card, next] = parseMarkdown(source).cards;
+    expect(card).toMatchObject({
+      kind: "basic",
+      front: "Goals?",
+      back: "- Confidentiality\n- Integrity\n- Availability",
+      markerOffset: source.indexOf("Next?"),
+    });
+    expect(next?.back).toBe("Answer");
+    expect(markdownToAnki(card!.back)).toContain("<ul>");
+  });
+
+  it("preserves multiline separators, tags, and IDs when pulling Anki edits", () => {
+    const source = "Goals?=> #security\n\nFirst paragraph.\n\nSecond paragraph.\n^af-goals\n";
+    const options = { inlineSeparator: "=>" };
+    const [card] = parseMarkdown(source, options).cards;
+    expect(card).toMatchObject({
+      back: "First paragraph.\n\nSecond paragraph.",
+      key: "goals",
+    });
+    const updated = applyRemoteCards(source, [{
+      card: card!,
+      value: { kind: "basic", front: "Goals?", back: "- New answer", tags: ["security"] },
+    }]);
+    expect(updated).toBe("Goals?=> #security\n- New answer\n^af-goals\n");
+    expect(parseMarkdown(updated, options).cards[0]?.key).toBe("goals");
+  });
+
+  it("keeps card boundaries and ignores an unanswered separator", () => {
+    const source = "Empty?::\n\nTagged? #card\nA tagged answer.\nBlock?::\nA block answer.\n# Heading\nInline?::An inline answer.";
+    expect(parseMarkdown(source).cards.map(({ front, back }) => [front, back])).toEqual([
+      ["Tagged?", "A tagged answer."],
+      ["Block?", "A block answer."],
+      ["Inline?", "An inline answer."],
+    ]);
+  });
+
   it("preserves spaces in embedded media paths", () => {
     expect(
       extractMediaPaths("![[Pasted image 20260805144412.png|323]]"),

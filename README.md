@@ -63,14 +63,25 @@ Water freezes at {0°C}.
 The heart has {1:four} chambers and {2:two} atria.
 ```
 
-You can also write a longer answer beneath a tagged prompt:
+For a multiline answer, end the question with `::`. You can leave a blank
+line before the answer:
+
+```markdown
+What are the three goals of information security?::
+
+- Confidentiality
+- Integrity
+- Availability
+```
+
+The `#card` syntax also supports multiline answers:
 
 ```markdown
 Why do leaves look green? #card
 Chlorophyll absorbs mostly red and blue light, while reflecting green light.
 ```
 
-Before its first sync, a blank line ends a multiline card. The first sync adds
+Before its first sync, a blank line after the answer starts ends a multiline card. A heading or another card also ends the answer. The first sync adds
 the card's `^af-...` block ID, which then becomes its authoritative endpoint.
 That lets later edits pulled from Anki safely contain multiple lines or
 paragraphs:

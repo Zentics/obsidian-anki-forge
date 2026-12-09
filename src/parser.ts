@@ -124,7 +124,7 @@ function inline(
   if (at <= 0) return;
   const front = line.slice(0, at).trim();
   const back = line.slice(at + separator.length).trim();
-  if (!front || !back) return;
+  if (!front || (!back && (reversed || escapedAt(line, at)))) return;
   return { kind: reversed ? "reversed" : "basic", front, back };
 }
 
@@ -340,6 +340,8 @@ export function parseMarkdown(
     }
     const tagged = cardTag(line, options);
     const tagData = splitTags(line);
+    const parsedInline = tagged ? undefined : inline(tagData.text, options);
+    const multiline = parsedInline?.back === "";
     let candidate:
       | Omit<
           ParsedCard,
@@ -355,11 +357,13 @@ export function parseMarkdown(
     let markerOffset = rangeEnd;
     let sourceStyle: ParsedCard["sourceStyle"] = "inline";
     let sourceTag: string | undefined = `#${options.cardTag}`;
-    if (tagged) {
-      sourceStyle = "tagged";
-      sourceTag = tagged[0].trim();
-      const mode = tagged[1]?.toLowerCase();
-      const before = line.slice(0, tagged.index).trim();
+    if (tagged || multiline) {
+      sourceStyle = tagged ? "tagged" : "multiline";
+      sourceTag = tagged ? tagged[0].trim() : options.inlineSeparator;
+      const mode = tagged?.[1]?.toLowerCase();
+      const before = tagged
+        ? line.slice(0, tagged.index).trim()
+        : parsedInline!.front;
       if (!before)
         diagnostics.push({ line: i + 1, message: "Card tag has no prompt" });
       else {
@@ -372,6 +376,10 @@ export function parseMarkdown(
         if (mode !== "spaced")
           for (let j = i + 1; j < lines.length; j++) {
             const nextLine = (lines[j] ?? "").replace(/\r?\n$/, "");
+            if (multiline && !answer.length && !nextLine.trim()) {
+              rangeEnd += (lines[j] ?? "").length;
+              continue;
+            }
             const nextText = splitTags(nextLine).text;
             const commentAt = nextLine.indexOf("<!--");
             const startsComment = !answerFence && !answerDisplayMath && commentAt >= 0 && nextLine.indexOf("-->", commentAt + 4) < 0;
@@ -429,7 +437,8 @@ export function parseMarkdown(
             line: i + 1,
             message: "Unterminated HTML comment in card answer",
           });
-        candidate = {
+        const back = mode === "spaced" ? "Review complete" : answer.join("\n").trim();
+        if (!multiline || back) candidate = {
           kind:
             mode === "reverse"
               ? "reversed"
@@ -437,12 +446,10 @@ export function parseMarkdown(
                 ? "spaced"
                 : "basic",
           front: before,
-          back:
-            mode === "spaced" ? "Review complete" : answer.join("\n").trim(),
+          back,
         };
       }
     } else {
-      const parsedInline = inline(tagData.text, options);
       const parsedCloze = parsedInline ? undefined : cloze(tagData.text);
       if (parsedInline) {
         candidate = parsedInline;

@@ -50,6 +50,8 @@ export function serializeSnapshot(
     : "";
   if (value.kind === "cloze")
     return value.front.replace(/\{\{c(\d+)::(.+?)\}\}/g, "{$1:$2}") + tags;
+  if (card?.sourceStyle === "multiline")
+    return `${value.front}${card.sourceTag ?? "::"}${tags}\n${value.back}`;
   if (card?.sourceStyle === "tagged") {
     const tag =
       card.sourceTag ??
