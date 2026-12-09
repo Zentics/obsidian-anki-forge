@@ -1,5 +1,9 @@
 # Anki Forge
 
+This unofficial fork of [Anki Forge by wavey](https://github.com/keptan/obsidian-anki) adds support for bare `<u>text</u>` and uses each note’s vault-relative path as its default Anki deck. For example, `Study/Biology/Cells.md` becomes `Study::Biology::Cells`. The project is distributed under the [MIT License](LICENSE).
+
+For contributions, see [CONTRIBUTING.md](CONTRIBUTING.md). Please use fictional examples in issues and pull requests.
+
 Write flashcards naturally in Obsidian and study them in Anki.
 
 Anki Forge finds cards in your Markdown notes, shows you what will change, and sends them to Anki. You can keep your explanations, images, tags, headings, and source material together in Obsidian while Anki handles review scheduling.
@@ -22,20 +26,19 @@ Anki must be open while syncing. Anki Forge connects to AnkiConnect at `http://1
 
 ## Installation
 
-When Anki Forge is available in Obsidian's community plugin directory:
+1. If you already use Anki Forge, back up your Anki collection and your vault’s `.obsidian/plugins/anki-forge/` directory. Remove the original repository from BRAT’s managed list if present.
+2. In Obsidian, open **BRAT → Add Beta Plugin**, enter the URL of this GitHub fork, and select its release.
+3. Enable Anki Forge if needed. Open Anki with AnkiConnect enabled and preview a sync with a small test note.
 
-1. Open **Settings → Community plugins → Browse**.
-2. Search for **Anki Forge**.
-3. Select **Install**, then **Enable**.
-4. Open Anki and make sure AnkiConnect is installed.
+The fork shares the original `anki-forge` plugin ID and reuses its settings and card mappings.
 
 For a manual installation, download `main.js` and `manifest.json` from the latest GitHub release. Put them in `<your vault>/.obsidian/plugins/anki-forge/`, then reload Obsidian.
 
-Release files include signed GitHub build-provenance attestations. After downloading them, you can verify each file with the [GitHub CLI](https://cli.github.com/):
+Release files include signed GitHub build-provenance attestations. After downloading them, verify each file with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify main.js --repo keptan/obsidian-anki
-gh attestation verify manifest.json --repo keptan/obsidian-anki
+gh attestation verify main.js --repo Zentics/obsidian-anki
+gh attestation verify manifest.json --repo Zentics/obsidian-anki
 ```
 
 ## Your first cards
@@ -91,30 +94,29 @@ What does DNA stand for?::Deoxyribonucleic acid #biology #genetics
 
 ## Choosing a deck
 
-Add an `anki-deck` property to the top of a note:
+Every Markdown note is eligible by default. A note with cards uses its path relative to the vault root, including its filename without `.md`. For example, `Study/Biology/Cells.md` becomes `Study::Biology::Cells` in Anki.
+
+An explicit `anki-deck` property overrides that path:
 
 ```yaml
 ---
 anki-deck: Biology
-tags: [school]
 ---
 ```
 
-This chooses the Anki deck and opts the note into automatic syncing. Notes without `anki-deck` are left alone unless you sync them manually.
-
-By default, Anki Forge can also turn Obsidian folders into nested Anki decks. You can change this and the fallback deck in the plugin settings.
+Set `anki-deck: none` to skip a note in manual and automatic sync and omit its content when another card embeds it. Cards previously synced from that note stay in Anki. Turn off **Use note paths for decks** to use the configured default deck for notes without an override.
 
 ## Syncing
 
 Open the command palette and choose one of these commands:
 
 - **Sync current note to Anki**
-- **Sync opted-in notes in current folder**
-- **Sync all opted-in notes**
+- **Sync eligible notes in current folder**
+- **Sync all eligible notes**
 
 Before anything changes in Anki, you will see a preview with the number of cards to create, update, or delete. Nothing is applied until you approve it.
 
-Anki Forge can also sync an opted-in note when you leave it and check for Anki edits when you open it. Both behaviors can be turned off in settings.
+Anki Forge can also sync an eligible note when you leave it and check for Anki edits when you open it. Both behaviors can be turned off in settings.
 
 ## Editing cards later
 

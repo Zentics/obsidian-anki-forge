@@ -46,7 +46,7 @@ type ToggleSetting =
 const controls = [
   { name: "AnkiConnect endpoint", type: "text", key: "endpoint" },
   { name: "Default deck", type: "text", key: "deck" },
-  { name: "Use folder decks", type: "toggle", key: "folderDecks" },
+  { name: "Use note paths for decks", type: "toggle", key: "folderDecks" },
   { name: "Include heading context", type: "toggle", key: "context" },
   { name: "Card tag", type: "text", key: "cardTag" },
   { name: "Inline separator", type: "text", key: "inlineSeparator" },
@@ -56,13 +56,13 @@ const controls = [
     name: "Automatically sync when leaving a note",
     type: "toggle",
     key: "syncOnClose",
-    desc: "Syncs opted-in notes after you switch away from them.",
+    desc: "Syncs eligible notes after you switch away from them.",
   },
   {
     name: "Automatically pull when opening a note",
     type: "toggle",
     key: "pullOnOpen",
-    desc: "Checks opted-in notes for changes made in Anki.",
+    desc: "Checks eligible notes for changes made in Anki.",
   },
 ] as const;
 

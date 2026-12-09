@@ -1,6 +1,7 @@
 import { type App, TFile } from "obsidian";
 import type { AnkiClient } from "./anki";
 import type { ParsedCard } from "./domain";
+import { isExcludedDeck, readDeckProperty } from "./note-deck";
 
 const mediaPattern =
   /!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|svg|mp3|wav|m4a|ogg|flac))(?:\|[^\]]+)?\]\]|!\[[^\]]*\]\(([^)]+)\)/giu;
@@ -108,10 +109,10 @@ export async function expandNoteEmbeds(
           continue;
         }
         if (target.extension !== "md") continue;
-        const replacement = section(
-          await app.vault.cachedRead(target),
-          match[2],
-        );
+        const source = await app.vault.cachedRead(target);
+        const excluded = isExcludedDeck(readDeckProperty(source));
+        if (excluded) warnings.push(`Skipped excluded embedded note: ${link}`);
+        const replacement = excluded ? "" : section(source, match[2]);
         result =
           result.slice(0, match.index) +
           replacement +

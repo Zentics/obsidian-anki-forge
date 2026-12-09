@@ -9,5 +9,6 @@ for (const file of [
   "versions.json",
   "README.md",
   "LICENSE",
+  "THIRD_PARTY_NOTICES",
 ])
   await cp(file, `dist/${file}`);

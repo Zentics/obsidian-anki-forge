@@ -19,6 +19,14 @@ describe("Markdown scanner", () => {
       extractMediaPaths("![[Pasted image 20260805144412.png|323]]"),
     ).toEqual(["Pasted image 20260805144412.png"]);
   });
+  it("renders bare underline tags while leaving other HTML and code escaped", () => {
+    expect(markdownToAnki("<u>Which command</u> opens **settings**?"))
+      .toContain("<u>Which command</u> opens <strong>settings</strong>?");
+    expect(markdownToAnki('`<u>code</u>` <u class="x"> <script>alert(1)</script>'))
+      .toContain('<code>&lt;u&gt;code&lt;/u&gt;</code> &lt;u class=&quot;x&quot;&gt; &lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(markdownToAnki(String.raw`\<u>literal\</u>`)).toContain("&lt;u&gt;literal&lt;/u&gt;");
+  });
+
   it("handles encoded, literal-percent, and remote image paths", () => {
     expect(extractMediaPaths("![x](Pasted%20image.png) ![y](100%.png) ![z](https://example.com/x.png)"))
       .toEqual(["Pasted image.png", "100%.png"]);

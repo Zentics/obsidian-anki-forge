@@ -1,6 +1,6 @@
 {
   "name": "obsidian-anki-forge",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "private": true,
   "description": "A robust Markdown-to-Anki bridge for Obsidian",
   "type": "module",
@@ -8,12 +8,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/keptan/obsidian-anki.git"
+    "url": "git+https://github.com/Zentics/obsidian-anki.git"
   },
   "bugs": {
-    "url": "https://github.com/keptan/obsidian-anki/issues"
+    "url": "https://github.com/Zentics/obsidian-anki/issues"
   },
-  "homepage": "https://github.com/keptan/obsidian-anki#readme",
+  "homepage": "https://github.com/Zentics/obsidian-anki#readme",
   "keywords": [
     "anki",
     "flashcards",
@@ -31,14 +31,14 @@
   },
   "dependencies": {
     "highlight.js": "^11.11.1",
-    "markdown-it": "^14.1.0"
+    "markdown-it": "^14.3.3"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^24.0.0",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "obsidian": "^1.8.7",
     "typescript": "^5.8.0",
-    "vitest": "^3.2.0"
+    "vitest": "^5.1.2"
   }
 }

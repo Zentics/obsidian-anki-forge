@@ -17,7 +17,20 @@ const md: MarkdownIt = new MarkdownIt({
     return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
 });
-const RENDER_VERSION = 7;
+// Accept only bare underline tags. Markdown escapes and code spans keep
+// their normal behavior, and all other raw HTML stays disabled.
+md.inline.ruler.before("html_inline", "underline_tag", (state, silent) => {
+  const tag = state.src.slice(state.pos, state.pos + 3) === "<u>"
+    ? "<u>"
+    : state.src.slice(state.pos, state.pos + 4) === "</u>"
+      ? "</u>"
+      : undefined;
+  if (!tag || state.pos + tag.length > state.posMax) return false;
+  if (!silent) state.push("html_inline", "", 0).content = tag;
+  state.pos += tag.length;
+  return true;
+});
+const RENDER_VERSION = 8;
 const mediaName = (path: string) => {
   const unwrapped = path.replace(/^<|>$/g, "");
   let decoded = unwrapped;

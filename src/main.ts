@@ -17,6 +17,7 @@ import { pullFromAnki } from "./pull";
 import { ReportModal } from "./report-modal";
 import { approveSync } from "./sync-preview-modal";
 import { snapshot } from "./render";
+import { isExcludedDeck, readDeckProperty, resolveDeck } from "./note-deck";
 import { commitPullResult, commitSyncResult, createState, loadState } from "./state";
 
 interface Data {
@@ -26,7 +27,7 @@ interface Data {
 export default class AnkiForgePlugin extends Plugin {
   settings: Settings = DEFAULT_SETTINGS;
   private state: PluginState = createState();
-  private running = new Set<string>();
+  private running = new Set<TFile>();
   async onload() {
     const data = (await this.loadData()) as Partial<Data> | null;
     this.settings = { ...DEFAULT_SETTINGS, ...data?.settings };
@@ -48,15 +49,15 @@ export default class AnkiForgePlugin extends Plugin {
     });
     this.addCommand({
       id: "sync-all-notes",
-      name: "Sync all opted-in notes",
+      name: "Sync all eligible notes",
       callback: () =>
         void this.syncFiles(
-          this.app.vault.getMarkdownFiles().filter((f) => this.hasAnkiDeck(f)),
+          this.app.vault.getMarkdownFiles().filter((f) => this.isEligible(f)),
         ),
     });
     this.addCommand({
       id: "sync-current-folder",
-      name: "Sync opted-in notes in current folder",
+      name: "Sync eligible notes in current folder",
       checkCallback: (checking) => {
         const folder = this.app.workspace.getActiveFile()?.parent?.path;
         if (folder === undefined) return false;
@@ -64,7 +65,7 @@ export default class AnkiForgePlugin extends Plugin {
           void this.syncFiles(
             this.app.vault
               .getMarkdownFiles()
-              .filter((f) => f.parent?.path === folder && this.hasAnkiDeck(f)),
+              .filter((f) => f.parent?.path === folder && this.isEligible(f)),
           );
         return true;
       },
@@ -87,7 +88,7 @@ export default class AnkiForgePlugin extends Plugin {
         window.setInterval(() => void updateStatus(), 15_000),
       );
       const current = this.app.workspace.getActiveFile();
-      if (this.settings.pullOnOpen && current && this.hasAnkiDeck(current))
+      if (this.settings.pullOnOpen && current && this.isEligible(current))
         void this.pull(current);
     });
     let previous = this.app.workspace.getActiveFile();
@@ -99,7 +100,7 @@ export default class AnkiForgePlugin extends Plugin {
           this.settings.syncOnClose &&
           closed &&
           closed.path !== current?.path &&
-          this.hasAnkiDeck(closed)
+          this.isEligible(closed)
         ) {
           // Let Obsidian finish flushing the editor buffer before reading the file.
           const timeout = window.setTimeout(
@@ -108,7 +109,7 @@ export default class AnkiForgePlugin extends Plugin {
           );
           this.register(() => window.clearTimeout(timeout));
         }
-        if (this.settings.pullOnOpen && current && this.hasAnkiDeck(current))
+        if (this.settings.pullOnOpen && current && this.isEligible(current))
           void this.pull(current);
       }),
     );
@@ -156,30 +157,39 @@ export default class AnkiForgePlugin extends Plugin {
     commitPullResult(this.state, result);
     return result;
   }
-  private hasAnkiDeck(file: TFile): boolean {
-    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    return (
-      typeof frontmatter?.["anki-deck"] === "string" &&
-      frontmatter["anki-deck"].trim().length > 0
-    );
+  private isEligible(file: TFile): boolean {
+    const properties = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    return file.extension === "md" && !isExcludedDeck(properties?.["anki-deck"]);
   }
   private async sync(
     file: TFile,
     announceRunning = true,
     silentWhenUnchanged = false,
   ) {
-    if (this.running.has(file.path)) {
+    if (this.running.has(file)) {
       if (announceRunning) new Notice("That note is already syncing.");
       return;
     }
-    this.running.add(file.path);
+    this.running.add(file);
     let provisionalKeys: string[] = [];
     try {
+      if (file.extension !== "md") return;
+      let source = await this.app.vault.read(file);
+      if (isExcludedDeck(readDeckProperty(source))) {
+        if (announceRunning) new Notice("This note is excluded by anki-deck: none.");
+        return;
+      }
+      const repaired = separateInlineForgeMarkers(source);
+      let parsed = parseMarkdown(repaired, this.parserOptions());
+      const ownsCards = Object.values(this.state.cards).some(
+        (card) => card.filePath === file.path,
+      );
+      if (!parsed.cards.length && !ownsCards) return;
+      assertValidDocument(parsed);
+
       const client = new AnkiClient(this.settings.endpoint);
       if ((await client.version()) < 6)
         throw new Error("AnkiConnect API 6 or newer is required");
-      let source = await this.app.vault.read(file);
-      const repaired = separateInlineForgeMarkers(source);
       if (repaired !== source) {
         await this.app.vault.process(file, (current) => {
           if (current !== source)
@@ -188,8 +198,6 @@ export default class AnkiForgePlugin extends Plugin {
         });
         source = repaired;
       }
-      let parsed = parseMarkdown(source, this.parserOptions());
-      assertValidDocument(parsed);
       const reconcileWarnings = await this.reconcileKeys(
         client,
         parsed.cards,
@@ -199,6 +207,9 @@ export default class AnkiForgePlugin extends Plugin {
       // adopt its existing Anki notes before either side is changed.
       await this.pullChanges(client, file);
       source = await this.app.vault.read(file);
+      const notePath = file.path;
+      const deck = resolveDeck(readDeckProperty(source), notePath, this.settings);
+      if (deck === undefined) return;
       parsed = parseMarkdown(source, this.parserOptions());
       assertValidDocument(parsed);
       const existingKeys = new Set(
@@ -241,12 +252,6 @@ export default class AnkiForgePlugin extends Plugin {
       const existing = new Map(
         (await client.notesInfo(ids)).map((note) => [note.noteId, note]),
       );
-      const parentPath = file.parent?.path;
-      const deck =
-        parsed.deck ??
-        (this.settings.folderDecks && parentPath && parentPath !== "/"
-          ? parentPath.replaceAll("/", "::")
-          : this.settings.deck);
       const plan = planSync(
         prepared.cards,
         this.state,
@@ -255,7 +260,7 @@ export default class AnkiForgePlugin extends Plugin {
         deck,
         findForgeMarkers(source),
       );
-      if (!(await approveSync(this.app, file.path, plan))) {
+      if (!(await approveSync(this.app, notePath, deck, plan))) {
         await this.removeUncommittedMarkers(file, provisionalKeys);
         provisionalKeys = [];
         new Notice(
@@ -264,12 +269,17 @@ export default class AnkiForgePlugin extends Plugin {
         await this.saveSettings();
         return;
       }
-      if ((await this.app.vault.read(file)) !== source)
+      if (!plan.create.length && !plan.update.length && !plan.remove.length && !mediaWarnings.length && !reconcileWarnings.length) {
+        await this.saveSettings();
+        if (!silentWhenUnchanged) new Notice("Anki Forge: no changes to sync.");
+        return;
+      }
+      if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
       mediaWarnings.push(
         ...(await uploadMedia(this.app, client, file, prepared.cards)),
       );
-      if ((await this.app.vault.read(file)) !== source)
+      if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
       const result = await new SyncEngine(client).apply(
         plan,
@@ -303,7 +313,7 @@ export default class AnkiForgePlugin extends Plugin {
         10_000,
       );
     } finally {
-      this.running.delete(file.path);
+      this.running.delete(file);
     }
   }
   private async reconcileKeys(
@@ -367,9 +377,12 @@ export default class AnkiForgePlugin extends Plugin {
     );
   }
   private async pull(file: TFile) {
-    if (this.running.has(file.path)) return;
-    this.running.add(file.path);
+    if (this.running.has(file)) return;
+    this.running.add(file);
     try {
+      const source = await this.app.vault.read(file);
+      if (isExcludedDeck(readDeckProperty(source))) return;
+      if (!findForgeMarkers(source).size) return;
       const summary = await this.pullChanges(
         new AnkiClient(this.settings.endpoint),
         file,
@@ -387,7 +400,7 @@ export default class AnkiForgePlugin extends Plugin {
         10_000,
       );
     } finally {
-      this.running.delete(file.path);
+      this.running.delete(file);
     }
   }
   private shortKey(existing: Set<string | undefined>): string {

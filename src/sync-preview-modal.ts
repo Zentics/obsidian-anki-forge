@@ -7,6 +7,7 @@ export class SyncPreviewModal extends Modal {
   constructor(
     app: App,
     private filePath: string,
+    private deck: string,
     private plan: SyncPlan,
     private resolveDecision: (approved: boolean) => void,
   ) {
@@ -26,6 +27,7 @@ export class SyncPreviewModal extends Modal {
       zeroing ? "Delete every Anki card from this file?" : "Approve Anki sync",
     );
     this.contentEl.createEl("p", { text: this.filePath });
+    this.contentEl.createEl("p", { text: `Anki deck: ${this.deck}` });
     if (zeroing) {
       const warning = this.contentEl.createEl("p", {
         text: `This file previously owned ${this.plan.remove.length} Anki note(s), but Forge now finds zero cards in it. Continue only if you intentionally removed every card from the file.`,
@@ -87,12 +89,13 @@ export class SyncPreviewModal extends Modal {
 export function approveSync(
   app: App,
   filePath: string,
+  deck: string,
   plan: SyncPlan,
 ): Promise<boolean> {
   if (!plan.create.length && !plan.update.length && !plan.remove.length)
     return Promise.resolve(true);
   return new Promise((resolve) =>
-    new SyncPreviewModal(app, filePath, plan, resolve).open(),
+    new SyncPreviewModal(app, filePath, deck, plan, resolve).open(),
   );
 }
 
