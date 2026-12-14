@@ -61,7 +61,7 @@ describe("sync planning", () => {
     const plan = planSync(cards, state, existing, "Folder/Note.md", "Study", new Set(), sourceLink);
     expect(plan.create).toEqual([]);
     expect(plan.remove).toEqual([]);
-    expect(plan.update.map(({ noteId, linkOnly }) => [noteId, linkOnly])).toEqual([[7, true], [8, true]]);
+    expect(plan.update.map(({ noteId, fieldsOnly }) => [noteId, Boolean(fieldsOnly?.Extra)])).toEqual([[7, true], [8, true]]);
 
     const anki = {
       updateNoteFields: async (noteId: number, fields: Record<string, string>) => {
@@ -141,7 +141,14 @@ describe("typed answers", () => {
     const updateModelTemplates = async (name: string, updates: Record<string, { Front: string; Back: string }>) => {
       Object.assign(models.get(name)!, updates);
     };
+    const addedFields = new Set<string>();
     const anki = {
+      modelFieldNames: async (name: string) => addedFields.has(name) ? ["ForgeNoType"] : [],
+      modelFieldAdd: async (name: string, field: string) => {
+        expect(field).toBe("ForgeNoType");
+        expect(addedFields.has(name)).toBe(false);
+        addedFields.add(name);
+      },
       modelNames: async () => [...models.keys()],
       modelTemplates: async (name: string) => models.get(name)!,
       updateModelTemplates,
@@ -149,6 +156,8 @@ describe("typed answers", () => {
     const original = JSON.stringify([...models]);
     await new SyncEngine(anki as never, true).syncAnswerMode();
     const templates = JSON.stringify([...models]);
+    expect(addedFields.size).toBe(2);
+    expect(templates.match(/\{\{\^ForgeNoType\}\}/g)).toHaveLength(6);
     expect(templates.match(/\{\{type:Back\}\}/g)).toHaveLength(2);
     expect(templates.match(/\{\{type:Front\}\}/g)).toHaveLength(2);
     expect(templates.match(/\{\{type:cloze:Cloze\}\}/g)).toHaveLength(2);
@@ -156,6 +165,34 @@ describe("typed answers", () => {
     expect(JSON.stringify([...models])).toBe(templates);
     await new SyncEngine(anki as never).syncAnswerMode();
     expect(JSON.stringify([...models])).toBe(original);
+  });
+
+  it("writes and clears the override on the existing Anki note without changing card contents", async () => {
+    const card = parseMarkdown("Q::A\n^af-existing\n").cards[0]!;
+    const state: PluginState = {
+      version: 1,
+      cards: { existing: { noteId: 7, fingerprint: fingerprint(card), deck: "Study" } },
+    };
+    const note: AnkiNote = { noteId: 7, modelName: "Anki Forge Basic", tags: [], fields: {} };
+    const existing = new Map([[7, note]]);
+    const anki = {
+      updateNoteFields: async (id: number, fields: Record<string, string>) => {
+        expect(id).toBe(7);
+        expect(Object.keys(fields)).toEqual(["ForgeNoType"]);
+        note.fields.ForgeNoType = { value: fields.ForgeNoType! };
+      },
+      deleteNotes: async (ids: number[]) => expect(ids).toEqual([]),
+    };
+    const engine = new SyncEngine(anki as never, true);
+    for (const excluded of [true, false]) {
+      const overrides = new Set(excluded ? [card] : []);
+      const plan = planSync([card], state, existing, "Study.md", "Study", new Set(), undefined, overrides);
+      expect(plan.create).toEqual([]);
+      expect(plan.remove).toEqual([]);
+      expect((await engine.apply(plan, "Study", "")).summary).toMatchObject({ updated: 1, failures: [] });
+      expect(note.fields.ForgeNoType?.value).toBe(excluded ? "1" : "");
+      expect(planSync([card], state, existing, "Study.md", "Study", new Set(), undefined, overrides).unchanged).toBe(1);
+    }
   });
 });
 

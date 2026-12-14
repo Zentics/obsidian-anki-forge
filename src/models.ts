@@ -1,3 +1,5 @@
+export const NO_TYPE_FIELD = "ForgeNoType";
+
 /** Static Anki note models managed by Forge. */
 export function modelDefinitions(typeAnswers = false) {
   const css = `
@@ -21,12 +23,12 @@ export function modelDefinitions(typeAnswers = false) {
   const clozeBack = `<main class="forge-card"><section class="forge-content forge-answer">{{cloze:Cloze}}</section>${tags}<footer class="forge-source">{{Extra}}</footer></main>`;
   const withAnswerInput = (template: string, field: string) =>
     typeAnswers
-      ? `${template}<!-- anki-forge-type-answer -->{{type:${field}}}`
+      ? `${template}<!-- anki-forge-type-answer -->{{^${NO_TYPE_FIELD}}}{{type:${field}}}{{/${NO_TYPE_FIELD}}}`
       : template;
   const definitions = [
     {
       modelName: "Anki Forge Basic",
-      inOrderFields: ["Front", "Back", "Extra", "ForgeKey"],
+      inOrderFields: ["Front", "Back", "Extra", "ForgeKey", NO_TYPE_FIELD],
       css,
       cardTemplates: [
         { Name: "Front / Back", Front: withAnswerInput(basicFront, "Back"), Back: withAnswerInput(basicBack, "Back") },
@@ -34,7 +36,7 @@ export function modelDefinitions(typeAnswers = false) {
     },
     {
       modelName: "Anki Forge Basic (reversed)",
-      inOrderFields: ["Front", "Back", "Extra", "ForgeKey"],
+      inOrderFields: ["Front", "Back", "Extra", "ForgeKey", NO_TYPE_FIELD],
       css,
       cardTemplates: [
         { Name: "Front / Back", Front: withAnswerInput(basicFront, "Back"), Back: withAnswerInput(basicBack, "Back") },
@@ -43,7 +45,7 @@ export function modelDefinitions(typeAnswers = false) {
     },
     {
       modelName: "Anki Forge Cloze",
-      inOrderFields: ["Cloze", "Extra", "ForgeKey"],
+      inOrderFields: ["Cloze", "Extra", "ForgeKey", NO_TYPE_FIELD],
       css,
       isCloze: true,
       cardTemplates: [{ Name: "Cloze", Front: withAnswerInput(clozeFront, "cloze:Cloze"), Back: withAnswerInput(clozeBack, "cloze:Cloze") }],

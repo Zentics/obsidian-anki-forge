@@ -17,6 +17,7 @@ export interface Settings {
   syncOnClose: boolean;
   pullOnOpen: boolean;
   typeAnswers: boolean;
+  noTypeTag: string;
 }
 export const DEFAULT_SETTINGS: Settings = {
   endpoint: "http://127.0.0.1:8765",
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   syncOnClose: true,
   pullOnOpen: true,
   typeAnswers: false,
+  noTypeTag: "no-type",
 };
 
 type TextSetting =
@@ -38,7 +40,8 @@ type TextSetting =
   | "cardTag"
   | "inlineSeparator"
   | "reverseSeparator"
-  | "defaultTag";
+  | "defaultTag"
+  | "noTypeTag";
 type ToggleSetting =
   | "folderDecks"
   | "context"
@@ -56,6 +59,12 @@ const controls = [
     type: "toggle",
     key: "typeAnswers",
     desc: "Sync a note to apply this setting to all Anki Forge card templates, including existing cards.",
+  },
+  {
+    name: "Typed answer exclusion tag",
+    type: "text",
+    key: "noTypeTag",
+    desc: "Cards with this tag skip typed answers. The default is #no-type.",
   },
   { name: "Card tag", type: "text", key: "cardTag" },
   { name: "Inline separator", type: "text", key: "inlineSeparator" },
@@ -86,6 +95,8 @@ const normalizeText = (
       return value.trim();
     case "deck":
       return value.trim() || "Default";
+    case "noTypeTag":
+      return value.trim().replace(/^#/, "").replaceAll("::", "/") || "no-type";
     case "cardTag":
       return value.trim() || "card";
     case "inlineSeparator":
@@ -129,14 +140,17 @@ export class SettingsTab extends PluginSettingTab {
   display() {
     this.containerEl.empty();
     for (const row of controls)
-      if (row.type === "text") this.addText(row.name, row.key);
+      if (row.type === "text") this.addText(row.name, row.key, "desc" in row ? row.desc : undefined);
       else this.addToggle(row.name, row.key, "desc" in row ? row.desc : undefined);
   }
   private addText(
     name: string,
     key: TextSetting,
+    desc?: string,
   ) {
-    new Setting(this.containerEl).setName(name).addText((text) =>
+    const setting = new Setting(this.containerEl).setName(name);
+    if (desc) setting.setDesc(desc);
+    setting.addText((text) =>
       text.setValue(this.plugin.settings[key]).onChange(async (value) => {
         this.plugin.settings[key] = normalizeText(
           key,

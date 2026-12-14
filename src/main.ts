@@ -17,7 +17,7 @@ import { pullFromAnki } from "./pull";
 import { ReportModal } from "./report-modal";
 import { approveSync } from "./sync-preview-modal";
 import { snapshot } from "./render";
-import { isExcludedDeck, readDeckProperty, resolveDeck } from "./note-deck";
+import { isExcludedDeck, readDeckProperty, readNoteProperty, resolveDeck } from "./note-deck";
 import { commitPullResult, commitSyncResult, createState, loadState } from "./state";
 
 interface Data {
@@ -303,6 +303,11 @@ export default class AnkiForgePlugin extends Plugin {
         (await client.notesInfo(ids)).map((note) => [note.noteId, note]),
       );
       const sourceLink = `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(notePath)}`;
+      const noteSkipsTyping = readNoteProperty(source, "anki-type-answer") === false;
+      const noTypeTag = this.settings.noTypeTag.replaceAll("/", "::").toLowerCase();
+      const noTypeCards = new Set(prepared.cards.filter((card) =>
+        noteSkipsTyping || card.tags.some((tag) => tag.toLowerCase() === noTypeTag),
+      ));
       const plan = planSync(
         prepared.cards,
         this.state,
@@ -311,6 +316,7 @@ export default class AnkiForgePlugin extends Plugin {
         deck,
         findForgeMarkers(source),
         sourceLink,
+        noTypeCards,
       );
       if (!(await approveSync(this.app, notePath, deck, plan))) {
         await this.removeUncommittedMarkers(file, provisionalKeys);
@@ -328,7 +334,7 @@ export default class AnkiForgePlugin extends Plugin {
       }
       if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
-      if (plan.create.length || plan.update.some((item) => !item.linkOnly))
+      if (plan.create.length || plan.update.some((item) => !item.fieldsOnly))
         mediaWarnings.push(
           ...(await uploadMedia(this.app, client, file, prepared.cards)),
         );

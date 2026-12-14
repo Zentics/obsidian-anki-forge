@@ -20,6 +20,7 @@ Anki Forge finds cards in your Markdown notes, shows you what will change, and s
 
 | Version | Changes |
 | --- | --- |
+| 0.1.14 | Skip typed answers on individual cards with a configurable tag, or for a whole note with `anki-type-answer: false`. |
 | 0.1.13 | Enable **Type answers in Anki** to type an answer before revealing it during review. |
 | 0.1.12 | **Open source note** jumps to the card's question in Obsidian. Existing links can be refreshed through the sync preview. |
 | 0.1.11 | End a question with `::` to put its answer on the following lines. Inline cards and `#card` still work. |
@@ -155,6 +156,26 @@ Anki's native typing field accepts a single line. You can answer in your own
 words. Anki displays a text comparison when you reveal the answer, and you
 still choose the review rating yourself. The text you type is not synced back
 to Obsidian.
+
+To hide the input on one card, put `#no-type` on its question or inline
+answer. Change the tag under **Typed answer exclusion tag** in settings.
+
+```markdown
+What is an attestation?::A written confirmation. #no-type
+```
+
+To hide the input on every card in a note, set the Boolean property
+`anki-type-answer` to false:
+
+```yaml
+---
+anki-type-answer: false
+---
+```
+
+Sync each affected note and approve the changes to apply or remove its
+overrides on existing Anki cards. The cards continue to sync and retain their
+review history. Notes without an override follow the global setting.
 
 ## Editing cards later
 

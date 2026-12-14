@@ -1,3 +1,4 @@
+import { NO_TYPE_FIELD } from "./models";
 import { type App, Modal, Setting } from "obsidian";
 import { isZeroingPlan, type SyncPlan } from "./sync";
 import type { ParsedCard } from "./domain";
@@ -52,7 +53,7 @@ export class SyncPreviewModal extends Modal {
       });
     for (const item of this.plan.update)
       list.createEl("li", {
-        text: `${item.linkOnly ? "Update source link for" : "Update"} note ${item.noteId}, line ${item.card.range.line}: ${item.card.front.slice(0, 100)}`,
+        text: `${item.fieldsOnly && NO_TYPE_FIELD in item.fieldsOnly ? "Update typed-answer setting for" : item.fieldsOnly ? "Update source link for" : "Update"} note ${item.noteId}, line ${item.card.range.line}: ${item.card.front.slice(0, 100)}`,
       });
     for (const noteId of this.plan.remove)
       list.createEl("li", { text: `Delete Anki note ${noteId}` });

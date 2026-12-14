@@ -1,8 +1,12 @@
 import { parseYaml } from "obsidian";
 
-export function readDeckProperty(source: string): unknown {
+export function readNoteProperty(source: string, key: string): unknown {
   const block = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(source);
-  return block?.index === 0 ? parseYaml(block[1]!)?.["anki-deck"] : undefined;
+  return block?.index === 0 ? parseYaml(block[1]!)?.[key] : undefined;
+}
+
+export function readDeckProperty(source: string): unknown {
+  return readNoteProperty(source, "anki-deck");
 }
 
 export function isExcludedDeck(value: unknown): boolean {

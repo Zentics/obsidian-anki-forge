@@ -2,12 +2,13 @@ import type { AnkiCreateNote, AnkiNote } from "./anki";
 import { AnkiClient, AnkiError } from "./anki";
 import type { ParsedCard, PluginState } from "./domain";
 import { fingerprint, renderCard, renderCardExtra } from "./render";
-import { modelDefinitions } from "./models";
+import { modelDefinitions, NO_TYPE_FIELD } from "./models";
 
 export interface SyncPlan {
   cards: ParsedCard[];
   create: ParsedCard[];
-  update: { card: ParsedCard; noteId: number; existing: AnkiNote; linkOnly?: boolean }[];
+  update: { card: ParsedCard; noteId: number; existing: AnkiNote; fieldsOnly?: Record<string, string> }[];
+  noTypeCards?: ReadonlySet<ParsedCard>;
   remove: number[];
   unchanged: number;
 }
@@ -43,6 +44,7 @@ export function planSync(
   deck = "",
   presentKeys: Set<string> = new Set(),
   sourceLink?: string,
+  noTypeCards?: ReadonlySet<ParsedCard>,
 ): SyncPlan {
   const liveKeys = new Set(
     cards.map((c) => c.key).filter((x): x is string => Boolean(x)),
@@ -62,13 +64,22 @@ export function planSync(
       (deck.length > 0 && stored.deck !== deck)
     )
       update.push({ card, noteId, existing: note });
-    else if (
-      sourceLink && card.key && note.fields.Extra &&
-      note.fields.Extra.value.replaceAll("&amp;", "&") !==
-        renderCardExtra(card, sourceLink).replaceAll("&amp;", "&")
-    )
-      update.push({ card, noteId, existing: note, linkOnly: true });
-    else unchanged++;
+    else {
+      const fieldsOnly: Record<string, string> = {};
+      if (sourceLink && card.key && note.fields.Extra) {
+        const extra = renderCardExtra(card, sourceLink);
+        if (note.fields.Extra.value.replaceAll("&amp;", "&") !== extra.replaceAll("&amp;", "&"))
+          fieldsOnly.Extra = extra;
+      }
+      if (noTypeCards) {
+        const noType = noTypeCards.has(card) ? "1" : "";
+        if ((note.fields[NO_TYPE_FIELD]?.value ?? "") !== noType)
+          fieldsOnly[NO_TYPE_FIELD] = noType;
+      }
+      if (Object.keys(fieldsOnly).length)
+        update.push({ card, noteId, existing: note, fieldsOnly });
+      else unchanged++;
+    }
   }
   const remove = Object.entries(state.cards)
     .filter(
@@ -78,7 +89,7 @@ export function planSync(
         !presentKeys.has(key),
     )
     .map(([, value]) => value.noteId);
-  return { cards, create, update, remove, unchanged };
+  return { cards, create, update, remove, unchanged, noTypeCards };
 }
 
 export class SyncEngine {
@@ -91,11 +102,14 @@ export class SyncEngine {
     const existing = new Set(await this.anki.modelNames());
     for (const { modelName, cardTemplates } of modelDefinitions(this.typeAnswers).definitions) {
       if (!existing.has(modelName)) continue;
+      const fields = await this.anki.modelFieldNames(modelName);
+      if (!fields.includes(NO_TYPE_FIELD))
+        await this.anki.modelFieldAdd(modelName, NO_TYPE_FIELD);
       const current = await this.anki.modelTemplates(modelName);
       const updates = Object.fromEntries(cardTemplates.flatMap(({ Name, Front, Back }) => {
         const template = current[Name];
         if (!template) return [];
-        const marker = /<!-- anki-forge-type-answer -->\{\{type:[^}]+\}\}/g;
+        const marker = /<!-- anki-forge-type-answer -->(?:\{\{\^ForgeNoType\}\})?\{\{type:[^}]+\}\}(?:\{\{\/ForgeNoType\}\})?/g;
         const apply = (html: string, desired: string) => {
           const clean = html.replace(marker, "");
           const input = desired.match(marker)?.[0];
@@ -127,15 +141,19 @@ export class SyncEngine {
     };
     const succeeded: SyncResult["succeeded"] = [];
     const deletedIds: number[] = [];
-    if (plan.create.length || plan.update.some((item) => !item.linkOnly)) {
+    if (plan.create.length || plan.update.some((item) => !item.fieldsOnly)) {
       await this.ensureModels(plan.cards);
       await this.anki.createDeck(deck);
     }
+    const renderFields = (card: ParsedCard) => ({
+      ...renderCard(card, sourceLink),
+      [NO_TYPE_FIELD]: plan.noTypeCards?.has(card) ? "1" : "",
+    });
     if (plan.create.length) {
       const notes: AnkiCreateNote[] = plan.create.map((card) => ({
         deckName: deck,
         modelName: model(card),
-        fields: renderCard(card, sourceLink),
+        fields: renderFields(card),
         tags: [...new Set([...card.tags, ...managedTags])],
         // ForgeKey, not first-field text, is the identity. Anki's native
         // duplicate check rejects legitimate clozes/basic cards that happen
@@ -175,10 +193,10 @@ export class SyncEngine {
         Array.from({ length: Math.min(4, notes.length) }, worker),
       );
     }
-    for (const { card, noteId, existing, linkOnly } of plan.update) {
+    for (const { card, noteId, existing, fieldsOnly } of plan.update) {
       try {
-        if (linkOnly) {
-          await this.anki.updateNoteFields(noteId, { Extra: renderCardExtra(card, sourceLink) });
+        if (fieldsOnly) {
+          await this.anki.updateNoteFields(noteId, fieldsOnly);
           summary.updated++;
           continue;
         }
@@ -188,7 +206,7 @@ export class SyncEngine {
           );
         const wanted = new Set([...card.tags, ...managedTags]);
         const current = new Set(existing.tags);
-        await this.anki.updateNoteFields(noteId, renderCard(card, sourceLink));
+        await this.anki.updateNoteFields(noteId, renderFields(card));
         const added = [...wanted].filter((tag) => !current.has(tag));
         const removed = [...current].filter((tag) => !wanted.has(tag));
         if (added.length) await this.anki.addTags([noteId], added.join(" "));
