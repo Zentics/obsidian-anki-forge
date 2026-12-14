@@ -82,7 +82,35 @@ export function planSync(
 }
 
 export class SyncEngine {
-  constructor(private readonly anki: AnkiClient) {}
+  constructor(
+    private readonly anki: AnkiClient,
+    private readonly typeAnswers = false,
+  ) {}
+
+  async syncAnswerMode(): Promise<void> {
+    const existing = new Set(await this.anki.modelNames());
+    for (const { modelName, cardTemplates } of modelDefinitions(this.typeAnswers).definitions) {
+      if (!existing.has(modelName)) continue;
+      const current = await this.anki.modelTemplates(modelName);
+      const updates = Object.fromEntries(cardTemplates.flatMap(({ Name, Front, Back }) => {
+        const template = current[Name];
+        if (!template) return [];
+        const marker = /<!-- anki-forge-type-answer -->\{\{type:[^}]+\}\}/g;
+        const apply = (html: string, desired: string) => {
+          const clean = html.replace(marker, "");
+          const input = desired.match(marker)?.[0];
+          return input ? clean + input : clean;
+        };
+        const front = apply(template.Front, Front);
+        const back = apply(template.Back, Back);
+        return front === template.Front && back === template.Back
+          ? []
+          : [[Name, { Front: front, Back: back }] as const];
+      }));
+      if (Object.keys(updates).length)
+        await this.anki.updateModelTemplates(modelName, updates);
+    }
+  }
   async apply(
     plan: SyncPlan,
     deck: string,
@@ -212,7 +240,7 @@ export class SyncEngine {
 
   private async ensureModels(cards: ParsedCard[]) {
     const existing = new Set(await this.anki.modelNames());
-    const { definitions, css } = modelDefinitions();
+    const { definitions, css } = modelDefinitions(this.typeAnswers);
     const required = new Set<string>(cards.map((card) => model(card)));
     for (const definition of definitions.filter((item) =>
       required.has(item.modelName),

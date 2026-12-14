@@ -28,6 +28,7 @@ export default class AnkiForgePlugin extends Plugin {
   settings: Settings = DEFAULT_SETTINGS;
   private state: PluginState = createState();
   private running = new Set<TFile>();
+  private answerModeSync?: { endpoint: string; enabled: boolean; result: Promise<void> };
   async onload() {
     const data = (await this.loadData()) as Partial<Data> | null;
     this.settings = { ...DEFAULT_SETTINGS, ...data?.settings };
@@ -190,6 +191,23 @@ export default class AnkiForgePlugin extends Plugin {
     const properties = this.app.metadataCache.getFileCache(file)?.frontmatter;
     return file.extension === "md" && !isExcludedDeck(properties?.["anki-deck"]);
   }
+  private async syncAnswerMode(engine: SyncEngine, endpoint: string, enabled: boolean) {
+    const previous = this.answerModeSync;
+    if (previous?.endpoint === endpoint && previous.enabled === enabled)
+      return previous.result;
+
+    const result = (previous?.result.catch(() => {}) ?? Promise.resolve())
+      .then(() => engine.syncAnswerMode());
+    const pending = { endpoint, enabled, result };
+    this.answerModeSync = pending;
+    try {
+      await result;
+    } catch (error) {
+      if (this.answerModeSync === pending) this.answerModeSync = undefined;
+      throw error;
+    }
+  }
+
   private async sync(
     file: TFile,
     announceRunning = true,
@@ -216,9 +234,12 @@ export default class AnkiForgePlugin extends Plugin {
       if (!parsed.cards.length && !ownsCards) return;
       assertValidDocument(parsed);
 
-      const client = new AnkiClient(this.settings.endpoint);
+      const { endpoint, typeAnswers } = this.settings;
+      const client = new AnkiClient(endpoint);
+      const engine = new SyncEngine(client, typeAnswers);
       if ((await client.version()) < 6)
         throw new Error("AnkiConnect API 6 or newer is required");
+      await this.syncAnswerMode(engine, endpoint, typeAnswers);
       if (repaired !== source) {
         await this.app.vault.process(file, (current) => {
           if (current !== source)
@@ -313,7 +334,7 @@ export default class AnkiForgePlugin extends Plugin {
         );
       if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
-      const result = await new SyncEngine(client).apply(
+      const result = await engine.apply(
         plan,
         deck,
         sourceLink,

@@ -84,6 +84,9 @@ export class AnkiClient {
       index,
     });
   }
+  modelTemplates(modelName: string) {
+    return this.invoke<Record<string, { Front: string; Back: string }>>("modelTemplates", { modelName });
+  }
   updateModelTemplates(
     name: string,
     templates: Record<string, { Front: string; Back: string }>,

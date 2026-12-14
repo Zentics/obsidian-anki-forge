@@ -1,5 +1,5 @@
 /** Static Anki note models managed by Forge. */
-export function modelDefinitions() {
+export function modelDefinitions(typeAnswers = false) {
   const css = `
 .card{box-sizing:border-box;max-width:760px;margin:0 auto;padding:28px 22px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-size:20px;line-height:1.55;text-align:center;color:#25232a;background:#faf9fc}
 .forge-card{width:100%}.forge-content>p:first-child{margin-top:0}.forge-content>p:last-child{margin-bottom:0}
@@ -19,13 +19,17 @@ export function modelDefinitions() {
   const reverseBack = `<main class="forge-card"><section class="forge-content forge-question">{{Back}}</section><hr class="forge-divider"><section class="forge-content forge-answer">{{Front}}</section>${tags}<footer class="forge-source">{{Extra}}</footer></main>`;
   const clozeFront = `<main class="forge-card"><section class="forge-content forge-question">{{cloze:Cloze}}</section>${tags}</main>`;
   const clozeBack = `<main class="forge-card"><section class="forge-content forge-answer">{{cloze:Cloze}}</section>${tags}<footer class="forge-source">{{Extra}}</footer></main>`;
+  const withAnswerInput = (template: string, field: string) =>
+    typeAnswers
+      ? `${template}<!-- anki-forge-type-answer -->{{type:${field}}}`
+      : template;
   const definitions = [
     {
       modelName: "Anki Forge Basic",
       inOrderFields: ["Front", "Back", "Extra", "ForgeKey"],
       css,
       cardTemplates: [
-        { Name: "Front / Back", Front: basicFront, Back: basicBack },
+        { Name: "Front / Back", Front: withAnswerInput(basicFront, "Back"), Back: withAnswerInput(basicBack, "Back") },
       ],
     },
     {
@@ -33,8 +37,8 @@ export function modelDefinitions() {
       inOrderFields: ["Front", "Back", "Extra", "ForgeKey"],
       css,
       cardTemplates: [
-        { Name: "Front / Back", Front: basicFront, Back: basicBack },
-        { Name: "Back / Front", Front: reverseFront, Back: reverseBack },
+        { Name: "Front / Back", Front: withAnswerInput(basicFront, "Back"), Back: withAnswerInput(basicBack, "Back") },
+        { Name: "Back / Front", Front: withAnswerInput(reverseFront, "Front"), Back: withAnswerInput(reverseBack, "Front") },
       ],
     },
     {
@@ -42,7 +46,7 @@ export function modelDefinitions() {
       inOrderFields: ["Cloze", "Extra", "ForgeKey"],
       css,
       isCloze: true,
-      cardTemplates: [{ Name: "Cloze", Front: clozeFront, Back: clozeBack }],
+      cardTemplates: [{ Name: "Cloze", Front: withAnswerInput(clozeFront, "cloze:Cloze"), Back: withAnswerInput(clozeBack, "cloze:Cloze") }],
     },
   ];
   return { definitions, css };

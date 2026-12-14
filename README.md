@@ -20,6 +20,7 @@ Anki Forge finds cards in your Markdown notes, shows you what will change, and s
 
 | Version | Changes |
 | --- | --- |
+| 0.1.13 | Enable **Type answers in Anki** to type an answer before revealing it during review. |
 | 0.1.12 | **Open source note** jumps to the card's question in Obsidian. Existing links can be refreshed through the sync preview. |
 | 0.1.11 | End a question with `::` to put its answer on the following lines. Inline cards and `#card` still work. |
 | 0.1.10 | Added bare `<u>` underline formatting, sync eligibility by default, note-path decks, `anki-deck: none` to exclude a note, and the target deck in the sync preview. Updated build dependencies and bundled third-party license notices. |
@@ -141,6 +142,19 @@ For existing cards, run a sync and approve the source-link updates in the
 preview. These updates reuse the existing Anki notes.
 
 Anki Forge can also sync an eligible note when you leave it and check for Anki edits when you open it. Both behaviors can be turned off in settings.
+
+## Typing answers in Anki
+
+Turn on **Type answers in Anki** in the Obsidian plugin settings, then sync a
+note with Anki open. The setting applies to all Anki Forge templates, including
+existing cards, even when their content has not changed. The same steps apply
+when turning the setting off. The templates change in place and keep your
+existing cards and review history.
+
+Anki's native typing field accepts a single line. You can answer in your own
+words. Anki displays a text comparison when you reveal the answer, and you
+still choose the review rating yourself. The text you type is not synced back
+to Obsidian.
 
 ## Editing cards later
 

@@ -16,6 +16,7 @@ export interface Settings {
   reverseSeparator: string;
   syncOnClose: boolean;
   pullOnOpen: boolean;
+  typeAnswers: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   endpoint: "http://127.0.0.1:8765",
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reverseSeparator: ":::",
   syncOnClose: true,
   pullOnOpen: true,
+  typeAnswers: false,
 };
 
 type TextSetting =
@@ -41,13 +43,20 @@ type ToggleSetting =
   | "folderDecks"
   | "context"
   | "syncOnClose"
-  | "pullOnOpen";
+  | "pullOnOpen"
+  | "typeAnswers";
 
 const controls = [
   { name: "AnkiConnect endpoint", type: "text", key: "endpoint" },
   { name: "Default deck", type: "text", key: "deck" },
   { name: "Use note paths for decks", type: "toggle", key: "folderDecks" },
   { name: "Include heading context", type: "toggle", key: "context" },
+  {
+    name: "Type answers in Anki",
+    type: "toggle",
+    key: "typeAnswers",
+    desc: "Sync a note to apply this setting to all Anki Forge card templates, including existing cards.",
+  },
   { name: "Card tag", type: "text", key: "cardTag" },
   { name: "Inline separator", type: "text", key: "inlineSeparator" },
   { name: "Reversed separator", type: "text", key: "reverseSeparator" },

@@ -129,6 +129,36 @@ describe("sync planning", () => {
   });
 });
 
+describe("typed answers", () => {
+  it("updates existing templates in both directions and for cloze without recreating cards", async () => {
+    const models = new Map<string, Record<string, { Front: string; Back: string }>>([
+      ["Anki Forge Basic (reversed)", {
+        "Front / Back": { Front: "{{Front}}", Back: "{{Back}}" },
+        "Back / Front": { Front: "{{Back}}", Back: "{{Front}}" },
+      }],
+      ["Anki Forge Cloze", { Cloze: { Front: "{{cloze:Cloze}}", Back: "{{cloze:Cloze}}" } }],
+    ]);
+    const updateModelTemplates = async (name: string, updates: Record<string, { Front: string; Back: string }>) => {
+      Object.assign(models.get(name)!, updates);
+    };
+    const anki = {
+      modelNames: async () => [...models.keys()],
+      modelTemplates: async (name: string) => models.get(name)!,
+      updateModelTemplates,
+    };
+    const original = JSON.stringify([...models]);
+    await new SyncEngine(anki as never, true).syncAnswerMode();
+    const templates = JSON.stringify([...models]);
+    expect(templates.match(/\{\{type:Back\}\}/g)).toHaveLength(2);
+    expect(templates.match(/\{\{type:Front\}\}/g)).toHaveLength(2);
+    expect(templates.match(/\{\{type:cloze:Cloze\}\}/g)).toHaveLength(2);
+    await new SyncEngine(anki as never, true).syncAnswerMode();
+    expect(JSON.stringify([...models])).toBe(templates);
+    await new SyncEngine(anki as never).syncAnswerMode();
+    expect(JSON.stringify([...models])).toBe(original);
+  });
+});
+
 describe("fault isolation", () => {
   it("marks a timed out creation as uncertain so its key can be reconciled", async () => {
     const cards = parseMarkdown("Q::A\n^af-timeout\n").cards;
