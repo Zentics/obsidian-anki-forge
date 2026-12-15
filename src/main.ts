@@ -334,10 +334,12 @@ export default class AnkiForgePlugin extends Plugin {
       }
       if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
-      if (plan.create.length || plan.update.some((item) => !item.fieldsOnly))
-        mediaWarnings.push(
-          ...(await uploadMedia(this.app, client, file, prepared.cards)),
-        );
+      const mediaCards = [
+        ...plan.create,
+        ...plan.update.filter((item) => !item.fieldsOnly).map((item) => item.card),
+      ];
+      if (mediaCards.length)
+        mediaWarnings.push(...(await uploadMedia(this.app, client, file, mediaCards)));
       if ((await this.app.vault.read(file)) !== source || file.path !== notePath)
         throw new Error("The note changed during sync. Retry the sync.");
       const result = await engine.apply(

@@ -20,6 +20,7 @@ Anki Forge finds cards in your Markdown notes, shows you what will change, and s
 
 | Version | Changes |
 | --- | --- |
+| 0.1.15 | Stop sync for missing or ambiguous embedded headings, validate media file types, and avoid repeated reads and unnecessary uploads. |
 | 0.1.14 | Skip typed answers on individual cards with a configurable tag, or for a whole note with `anki-type-answer: false`. |
 | 0.1.13 | Enable **Type answers in Anki** to type an answer before revealing it during review. |
 | 0.1.12 | **Open source note** jumps to the card's question in Obsidian. Existing links can be refreshed through the sync preview. |
@@ -205,6 +206,8 @@ Embedded Markdown notes are expanded into the card. You can embed a whole note o
 ![[Cell biology#Mitochondria]]
 ```
 
+If a linked section is missing or ambiguous, sync stops for that note. Fix the heading link and sync again. Anki Forge reads local image, audio and video attachments for new or updated card content. When replacing a media file in place, change its filename and update the link to trigger a fresh upload.
+
 Missing media or failed cards appear in a report. One bad card does not stop unrelated cards from syncing.
 
 ## Settings
@@ -221,7 +224,7 @@ You can configure:
 
 ## Privacy
 
-Anki Forge sends card text and media only to the AnkiConnect endpoint in its settings. It has no accounts, telemetry, analytics, advertising, or payment features. Its card mappings and settings stay in Obsidian's local plugin data.
+Anki Forge sends card text, embedded content, tags, deck names and local media to the configured AnkiConnect endpoint. The source link includes the vault name and relative note path. External images can contact their hosts when a card is displayed. It has no accounts, telemetry, analytics, advertising, or payment features. Its card mappings and settings stay in Obsidian's local plugin data.
 
 ## Development
 
